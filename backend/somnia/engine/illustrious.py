@@ -465,32 +465,50 @@ class IllustriousEngine(Engine):
                 log.exception("failed to load embedding %s", n)
         return {n: ld.embeds[n] for n in need if ld.embeds.get(n)}, bare
 
-    def _chunks(self, tok, text: str) -> list[tuple[list[int], list[float]]]:
+    def _chunks(self, tok, text: str, embs: dict[int, int] | None = None) -> list[tuple[list[int], list[float]]]:
+        # a1111 / forge tokenize_line: 75 token chunks, backtrack to a comma within 20 tokens,
+        # an embedding never splits across chunks
         comma = tok.convert_tokens_to_ids(",</w>")
+        embs = embs or {}
         chunks: list[tuple[list[int], list[float]]] = []
         ct: list[int] = []
         cw: list[float] = []
         last_comma = -1
+
+        def flush() -> None:
+            nonlocal ct, cw, last_comma
+            chunks.append((ct, cw))
+            ct, cw, last_comma = [], [], -1
+
         for frag, w in parse_attention(text):
             if w < 0:
-                chunks.append((ct, cw))
-                ct, cw, last_comma = [], [], -1
+                flush()
                 continue
             ids = tok(frag, add_special_tokens=False, truncation=False).input_ids
-            for t in ids:
+            pos = 0
+            while pos < len(ids):
+                t = ids[pos]
+                if t == comma:
+                    last_comma = len(ct)
+                elif len(ct) == 75 and last_comma != -1 and 75 - last_comma <= 20:
+                    cut = last_comma + 1
+                    rt, rw = ct[cut:], cw[cut:]
+                    ct, cw = ct[:cut], cw[:cut]
+                    flush()
+                    ct, cw = rt, rw
                 if len(ct) == 75:
-                    if last_comma >= 0 and 75 - last_comma <= 20:
-                        cut = last_comma + 1
-                        chunks.append((ct[:cut], cw[:cut]))
-                        ct, cw = ct[cut:], cw[cut:]
-                    else:
-                        chunks.append((ct, cw))
-                        ct, cw = [], []
-                    last_comma = -1
+                    flush()
+                k = embs.get(t, 0)
+                if k:
+                    if len(ct) + k > 75:
+                        flush()
+                    ct += ids[pos : pos + k]
+                    cw += [w] * k
+                    pos += k
+                    continue
                 ct.append(t)
                 cw.append(w)
-                if t == comma:
-                    last_comma = len(ct) - 1
+                pos += 1
         if ct or not chunks:
             chunks.append((ct, cw))
         return chunks
@@ -512,16 +530,17 @@ class IllustriousEngine(Engine):
                 if enc is pipe.text_encoder_2:
                     pooled.append(out[0])
                 del out
-            z = torch.cat(hs, dim=-1)
             weighted = [any(x != 1.0 for x in w) for _, w in batch]
             if any(weighted):
+                # a1111 "original" emphasis: scale, then restore each encoder's own mean
                 weights = torch.tensor([[1.0] + w + [1.0] * (76 - len(t)) for t, w in batch], device=dev)
-                orig = z.float().mean((1, 2), keepdim=True)
-                z = z * weights[..., None].to(z.dtype)
                 active = torch.tensor(weighted, device=dev)[:, None, None]
-                scale = torch.where(active, orig / z.float().mean((1, 2), keepdim=True), 1.0)
-                z = z * scale.to(z.dtype)
-            embs.append(z)
+                for k, h in enumerate(hs):
+                    orig = h.float().mean((1, 2), keepdim=True)
+                    h = h * weights[..., None].to(h.dtype)
+                    scale = torch.where(active, orig / h.float().mean((1, 2), keepdim=True), 1.0)
+                    hs[k] = h * scale.to(h.dtype)
+            embs.append(torch.cat(hs, dim=-1))
         return torch.cat(embs), torch.cat(pooled)
 
     def encode(self, ld: _Loaded, prompt: str, negative: str, clip_skip: int, guided: bool = True):
@@ -534,16 +553,20 @@ class IllustriousEngine(Engine):
         for p in ld.te:
             p.gpu()
         try:
-            pc = self._chunks(pipe.tokenizer, prompt)
-            nc = self._chunks(pipe.tokenizer, negative)
-            n = max(len(pc), len(nc))
-            pc += [([], [])] * (n - len(pc))
-            nc += [([], [])] * (n - len(nc))
+            ti = {}
+            for v in ld.embeds.values():
+                ids = pipe.tokenizer.convert_tokens_to_ids(v.split()) if v else []
+                if ids:
+                    ti[ids[0]] = len(ids)
+            pc = self._chunks(pipe.tokenizer, prompt, ti)
+            nc = self._chunks(pipe.tokenizer, negative, ti)
+            n = len(pc)
             embs, pooled = self._encode_chunks(pipe, pc + nc if guided else pc, layer)
         finally:
             for p in ld.te:
                 p.park()
         pe, pp = embs[:n].flatten(0, 1)[None], pooled[:1]
+        # no padding to equal lengths: the unet call repeats both to a common length like comfy / forge
         ne, npool = (embs[n:].flatten(0, 1)[None], pooled[n : n + 1]) if guided else (None, None)
         res = (pe, pp, ne, npool)
         if len(self._cond) >= 8:
@@ -654,7 +677,7 @@ class IllustriousEngine(Engine):
             if req.mask is not None:
                 m = torch.from_numpy(np.asarray(req.mask.convert("L").resize((w, h), Image.BILINEAR)).copy()).float() / 255.0
                 mask = torch.nn.functional.interpolate(m[None, None], size=(h // 8, w // 8), mode="bilinear").to(dev)
-        sigmas = ksampling.sigmas_for(sched, req.scheduler, int(req.steps), min(1.0, max(0.01, denoise)))
+        sigmas = ksampling.sigmas_for(sched, req.scheduler, int(req.steps), min(1.0, max(0.01, denoise)), int(req.schedule_steps or 0))
         total = len(sigmas) - 1
         s0 = float(sigmas[0])
         if orig is not None and denoise < 0.9999:
@@ -681,7 +704,10 @@ class IllustriousEngine(Engine):
             k = len(kinds)
             key = tuple(kinds)
             if key not in conditions:
-                enc = torch.cat([(ne if c == "u" else pe).expand(n, -1, -1) for c in kinds]).to(dev, dt)
+                es = [ne if c == "u" else pe for c in kinds]
+                # repeating whole chunks leaves attention unchanged, so mixed lengths batch exactly
+                L = math.lcm(*(e.shape[1] for e in es))
+                enc = torch.cat([e.repeat(1, L // e.shape[1], 1).expand(n, -1, -1) for e in es]).to(dev, dt)
                 te = torch.cat([(npool if c == "u" else pp).expand(n, -1) for c in kinds]).to(dev, dt)
                 conditions[key] = enc, {"text_embeds": te, "time_ids": time_ids.expand(n * k, -1)}
                 context_ids.add(id(enc))
@@ -689,7 +715,8 @@ class IllustriousEngine(Engine):
             scaled = (xc / (s**2 + 1) ** 0.5).to(dt)
             xin = scaled if k == 1 else scaled.repeat(k, 1, 1, 1)
             pag_state["ptb"] = n if "p" in kinds else 0
-            t = torch.full((n * k,), sched.t(s), device=dev, dtype=torch.float32)
+            # forge and comfy round to the nearest trained timestep
+            t = torch.full((n * k,), float(round(sched.t(s))), device=dev, dtype=torch.float32)
             out = unet(
                 xin, t, encoder_hidden_states=enc,
                 added_cond_kwargs=added, return_dict=False,

@@ -350,6 +350,8 @@ def params_from_a1111(prompt: str, negative: str, kv: dict[str, str]) -> dict:
         p["rng"] = "cpu"
     elif rng in ("gpu", "nv") or (not ours and not rng):
         p["rng"] = "gpu"
+    else:
+        p["rng"] = None
     ensd = _num(kv.get("ENSD") or kv.get("Eta noise seed delta"), int)
     if ensd:
         p["ensd"] = ensd
@@ -400,8 +402,8 @@ def params_from_a1111(prompt: str, negative: str, kv: dict[str, str]) -> dict:
             "prompt": a("prompt") or "", "negative": a("negative prompt") or "", "appendPrompt": False,
             "confidence": _num(a("confidence")) or 0.3, "dilate": _num(a("dilate erode"), int) or 4,
             "blur": _num(a("mask blur"), int) or 4, "denoise": dn, "padding": _num(a("inpaint padding"), int) or 32,
-            # a1111 img2img runs denoise * steps of the main schedule
-            "steps": steps or max(1, int(dn * p["steps"])),
+            # the a1111 schedule length; with rng set the pipeline runs its a1111 tail of it
+            "steps": steps or p["steps"],
         })
     if dets:
         p["detailers"] = dets

@@ -144,8 +144,10 @@ def illustrious_defaults() -> dict:
         "cfgRescale": 0.0,
         "stepCache": 0,
         "cfgCache": 0,
-        # ~15% faster, the paper's sdxl range also helps composition
-        "guidanceInterval": True,
+        # full cfg keeps a1111 / forge proportions, the interval is ~15% faster
+        "guidanceInterval": False,
+        # forge / a1111 gpu noise, so seeds match images made there
+        "rng": "gpu",
         "nag": {"enabled": False, "scale": 2.0},
         "freeu": False,
         "apg": False,

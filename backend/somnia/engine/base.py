@@ -67,6 +67,8 @@ class SampleRequest:
     # ancestral noise from seed + ensd, gpu emulated so every device matches)
     rng: str = ""
     ensd: int = 0
+    # img2img: length of the schedule the run takes its last steps from, 0 = steps / denoise
+    schedule_steps: int = 0
 
 
 @dataclass

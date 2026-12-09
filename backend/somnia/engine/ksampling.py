@@ -86,12 +86,12 @@ def get_sigmas(sched: Schedule, name: str, steps: int) -> torch.Tensor:
     return torch.tensor([float(s) for s in sig] + [0.0])
 
 
-def sigmas_for(sched: Schedule, name: str, steps: int, denoise: float) -> torch.Tensor:
+def sigmas_for(sched: Schedule, name: str, steps: int, denoise: float, total: int = 0) -> torch.Tensor:
     if denoise >= 0.9999:
         return get_sigmas(sched, name, steps)
     if denoise <= 0:
         return torch.tensor([])
-    total = max(steps, int(steps / denoise))
+    total = max(steps, total or int(steps / denoise))
     return get_sigmas(sched, name, total)[-(steps + 1):]
 
 

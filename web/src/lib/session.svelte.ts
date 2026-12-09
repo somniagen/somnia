@@ -91,6 +91,8 @@ class Session {
         this.structured = !!s.structured
         const ill = this.byFamily.illustrious
         if (!s.v && ill && ill.width === 832 && ill.height === 1216) Object.assign(ill, { width: 1024, height: 1536 })
+        // v3 defaults: forge noise and full cfg
+        if ((s.v ?? 0) < 3 && ill) Object.assign(ill, { rng: 'gpu', guidanceInterval: false })
       }
     } catch {}
     this.presets = await api.presets()
@@ -103,7 +105,7 @@ class Session {
     $effect.root(() => {
       $effect(() => {
         const s: Stored = {
-          v: 2,
+          v: 3,
           family: this.family,
           params: $state.snapshot(this.byFamily),
           positive: $state.snapshot(this.positive),

@@ -257,11 +257,20 @@ def latent_resize(lat: torch.Tensor, h: int, w: int, mode: str = "bicubic") -> t
     return x[:, :, None] if five else x
 
 
+def _a1111_steps(steps: int, denoise: float) -> int:
+    # a1111 img2img samples sigmas[steps - t_enc - 1:] with t_enc = int(denoise * steps)
+    return min(steps, int(min(denoise, 0.999) * steps) + 1)
+
+
 def _second_pass(engine: Engine, req: SampleRequest, sp: dict, images: list[Image.Image], latents, seed: int, ctx: RunContext):
     uid = sp.get("upscaler")
     mode = _latent_mode(uid)
     scale = float(sp.get("scale", 1.5))
     denoise = float(sp.get("denoise", 0.35))
+    steps = int(sp.get("steps", 15))
+    total = 0
+    if req.rng:
+        steps, total = _a1111_steps(steps, denoise), steps
     out = []
     n = len(images) if latents is None else latents.shape[0]
     for i in range(n):
@@ -274,7 +283,8 @@ def _second_pass(engine: Engine, req: SampleRequest, sp: dict, images: list[Imag
             init_latents=None,
             mask=None,
             denoise=denoise,
-            steps=int(sp.get("steps", 15)),
+            steps=steps,
+            schedule_steps=total,
             cfg=float(sp["cfg"]) if sp.get("cfg") is not None else req.cfg,
             sampler=sp.get("sampler") or req.sampler,
             scheduler=sp.get("scheduler") or req.scheduler,
@@ -453,12 +463,13 @@ def run(params: dict, ctx: RunContext) -> list[Image.Image]:
                             init_images=[crop],
                             mask=cm,
                             denoise=float(d.get("denoise", 0.4)),
-                            steps=int(d.get("steps", 20)),
+                            steps=_a1111_steps(int(d.get("steps", 20)), float(d.get("denoise", 0.4))) if req.rng else int(d.get("steps", 20)),
                             width=crop.width,
                             height=crop.height,
                             batch_size=1,
                             seed=seed + i,
                             phase="detail",
+                            schedule_steps=int(d.get("steps", 20)) if req.rng else 0,
                         )
                         return engine.sample(r, _region_ctx(dctx, area["canvas"], area["box"], area["mask"]))[0]
 
@@ -466,7 +477,9 @@ def run(params: dict, ctx: RunContext) -> list[Image.Image]:
                         area.update(canvas=im, box=box, mask=feather)
 
                     im = detailer.masked_inpaint(
-                        im, mask, run_crop, padding=int(d.get("padding", 32)), blur=int(d.get("blur", 4)), on_box=on_box
+                        im, mask, run_crop, padding=int(d.get("padding", 32)), blur=int(d.get("blur", 4)), on_box=on_box,
+                        # adetailer renders the crop at the base (pre hires) size
+                        fit=(req.width, req.height) if req.rng else None,
                     )
                 out.append(im)
             images = out
