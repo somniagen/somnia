@@ -301,9 +301,11 @@ def _weights(p: dict) -> list[tuple[str, float]]:
 
 
 def _run_job(job: dict) -> None:
-    from . import models
+    from . import bgremove, models
     from .engine import pipeline
 
+    # a cached cutout session would hold vram the generation needs
+    bgremove.release()
     p = job["params"]
     weights = _weights(p)
     total_w = sum(w for _, w in weights)
