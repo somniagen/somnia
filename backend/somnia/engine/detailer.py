@@ -126,7 +126,7 @@ def masked_inpaint(
     soft = None
     if fit and blur > 0:
         # a1111 blurs with a 2.5 sigma kernel first and crops around everything the blur touched
-        k = int(2.5 * blur + 1)
+        k = 2 * int(2.5 * blur + 0.5) + 1
         a = cv2.GaussianBlur(np.asarray(mask), (k, 1), blur)
         soft = Image.fromarray(cv2.GaussianBlur(a, (1, k), blur))
         bb = soft.getbbox() or bb
