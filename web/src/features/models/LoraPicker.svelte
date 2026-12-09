@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BottomSheet, Button, IconButton, Menu, Modal, SearchField, Segmented, Slider, EmptyState, mobile, toast, type MenuItem } from '$lib/ui'
+  import { BottomSheet, Button, IconButton, Menu, Modal, SearchField, Segmented, Slider, EmptyState, mobile, toast, type MenuItem, type SliderZone } from '$lib/ui'
   import { api } from '$lib/api'
   import { session } from '$lib/session.svelte'
   import type { CivitaiModel, Family, LoraRef, LocalModel } from '$lib/types'
@@ -94,6 +94,11 @@
   }
   const nameOf = (id: string) => byId.get(id)?.name ?? id.replace(/^lora:/, '')
   const missing = (id: string) => models.loaded && !byId.has(id)
+  // below 0 the lora pushes away from what it learned, far above 1 it usually overcooks
+  const WEIGHT_ZONES: SliderZone[] = [
+    { to: -0.01, tone: 'danger', hint: 'Inverted' },
+    { from: 1.55, tone: 'warn', hint: 'Overcooks' },
+  ]
 </script>
 
 {#snippet picker()}
@@ -146,7 +151,7 @@
           </Menu>
           <IconButton icon="close" label="Remove" size="sm" variant="ghost" onclick={() => remove(l.id)} />
         </div>
-        <Slider value={l.weight} min={-2} max={2} step={0.05} defaultValue={modelDefaults.weight(l.id)} editable oninput={(v: number) => setWeight(l.id, v)} />
+        <Slider value={l.weight} min={-2} max={2} step={0.05} origin={0} detents={[1]} zones={WEIGHT_ZONES} defaultValue={modelDefaults.weight(l.id)} editable oninput={(v: number) => setWeight(l.id, v)} />
       </div>
     </div>
   {/each}

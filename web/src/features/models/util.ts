@@ -42,3 +42,7 @@ export function sanitize(html: string): string {
 
 // civitai cdn resize, works on both original=true and width=n urls
 export const thumbUrl = (url: string, w = 450) => url.replace(/\/(original=true|width=\d+)\//, `/width=${w}/`)
+
+// civitai serves mature models on its .red domain
+export const civitaiUrl = (modelId: number, versionId?: number | null, nsfw?: boolean) =>
+  `https://civitai.${nsfw ? 'red' : 'com'}/models/${modelId}${versionId ? `?modelVersionId=${versionId}` : ''}`

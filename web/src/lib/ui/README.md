@@ -11,7 +11,7 @@ Items lists (`Select`, `WheelPicker`, `Segmented`, `Tabs`) take plain values or 
 | `IconButton` | `icon`, `label` (aria + tooltip), `variant`, `size`, `active` (pressed), `tip` placement or false |
 | `Toggle` | `bind:checked`, `label`, `size`, `onchange` |
 | `Checkbox` | `bind:checked`, `indeterminate`, `label` |
-| `Slider` | `bind:value`, `min max step`, `defaultValue` (dblclick / Delete resets), `marks`, `editable`, `format`, `label`; shift-drag = fine |
+| `Slider` | `bind:value`, `min max step`, `defaultValue` (dblclick / Delete resets), `marks`, `editable`, `format`, `label`, `origin` (fill grows from it, e.g. 0 for weights), `zones` (`SliderZone[]`: tinted ranges that color the fill / number and show a hint while dragging), `detents` (sticky values; marks, origin and default always stick, a notch marks origin and default); shift-drag = fine |
 | `NumberField` | `bind:value`, `min max step`, `label` (drag to scrub, shift fine, dblclick reset), `icon`, `suffix`, `steppers`, wheel when focused |
 | `WheelPicker` | `items`, `bind:value`, `visible`, `itemHeight`, `item` snippet `(item, selected)` |
 | `Select` | `items`, `bind:value`, `placeholder`, `label`, `searchable` (auto when > 8), `item` snippet; BottomSheet on mobile |

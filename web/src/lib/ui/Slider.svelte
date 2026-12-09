@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { HTMLAttributes } from 'svelte/elements'
-  import { clamp, decimals, snap } from './util'
+  import { clamp, decimals, snap, type SliderZone } from './util'
 
   type Mark = number | { value: number; label?: string }
+  type Zone = SliderZone
   interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onchange' | 'oninput'> {
     value?: number
     min?: number
@@ -10,6 +11,11 @@
     step?: number
     defaultValue?: number
     marks?: Mark[]
+    // fill grows from here instead of min, e.g. 0 for weights that can go negative
+    origin?: number
+    zones?: Zone[]
+    // values the thumb sticks to while dragging (marks, origin and the default always do)
+    detents?: number[]
     editable?: boolean
     disabled?: boolean
     label?: string
@@ -25,6 +31,9 @@
     step = 1,
     defaultValue,
     marks,
+    origin,
+    zones,
+    detents,
     editable = true,
     disabled = false,
     label,
@@ -46,10 +55,20 @@
 
   const d = $derived(decimals(step))
   const fmt = (v: number) => (format ? format(v) : v.toFixed(d))
-  const pct = $derived(((clamp(value, min, max) - min) / (max - min || 1)) * 100)
+  const at = (v: number) => ((clamp(v, min, max) - min) / (max - min || 1)) * 100
+  const pct = $derived(at(value))
+  const base = $derived(origin !== undefined && origin > min && origin < max ? origin : min)
   const markList = $derived(
     (marks ?? []).map((m) => (typeof m === 'number' ? { value: m, label: undefined } : m)),
   )
+  const inside = (z: Zone, v: number) => (z.from === undefined || v >= z.from) && (z.to === undefined || v <= z.to)
+  const zone = $derived((zones ?? []).find((z) => inside(z, value)) ?? null)
+  const notches = $derived(
+    [base !== min ? base : null, defaultValue ?? null].filter(
+      (v, i, a): v is number => v !== null && v > min && v < max && a.indexOf(v) === i && !markList.some((m) => m.value === v),
+    ),
+  )
+  const sticky = $derived([...(detents ?? []), ...markList.map((m) => m.value), ...notches])
 
   function set(v: number) {
     const nv = clamp(snap(clamp(v, min, max), step, min), min, max)
@@ -84,7 +103,9 @@
     if (e.shiftKey) raw = clamp(raw + (dx / r.width) * (max - min) * 0.1, min, max)
     else raw = fromX(e.clientX)
     pendingTouch = false
-    set(raw)
+    // detents hold within ~6px unless shift drags finely
+    const near = e.shiftKey ? null : sticky.find((v) => Math.abs(v - raw) <= (6 / r.width) * (max - min))
+    set(near ?? raw)
   }
   function up(e: PointerEvent) {
     if (!dragging) return
@@ -139,7 +160,7 @@
   }
 </script>
 
-<div class={['slider', klass, { disabled, dragging, marked: markList.length > 0 }]} {...rest}>
+<div class={['slider', klass, zone && `tone-${zone.tone}`, { disabled, dragging, marked: markList.length > 0 }]} {...rest}>
   <div
     class="track"
     bind:this={track}
@@ -151,8 +172,15 @@
     role="presentation"
   >
     <div class="rail">
-      <div class="fill" style="width: {pct}%"></div>
+      {#each zones ?? [] as z, i (i)}
+        {@const a = at(z.from ?? min)}
+        <div class="zone {z.tone}" style="left: {a}%; width: {at(z.to ?? max) - a}%"></div>
+      {/each}
+      <div class="fill" style="left: {Math.min(pct, at(base))}%; width: {Math.abs(pct - at(base))}%"></div>
     </div>
+    {#each notches as v (v)}
+      <span class="notch" class:origin={v === base && base !== min} style="left: {at(v)}%"></span>
+    {/each}
     {#each markList as m (m.value)}
       {@const p = ((m.value - min) / (max - min || 1)) * 100}
       <span class="mark" class:passed={m.value <= value} style="left: {p}%"></span>
@@ -169,10 +197,13 @@
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
-      aria-valuetext={fmt(value)}
+      aria-valuetext={zone?.hint ? `${fmt(value)}, ${zone.hint}` : fmt(value)}
       aria-disabled={disabled || undefined}
       onkeydown={key}
     ></div>
+    {#if dragging && zone?.hint}
+      <span class="hint" style="left: {pct}%">{zone.hint}</span>
+    {/if}
   </div>
   {#if editable}
     <input
@@ -182,6 +213,7 @@
       aria-label={label ? `${label} value` : 'Value'}
       {disabled}
       value={draft ?? fmt(value)}
+      title={zone?.hint}
       oninput={(e) => (draft = e.currentTarget.value)}
       onfocus={(e) => e.currentTarget.select()}
       onblur={commitDraft}
@@ -220,9 +252,84 @@
     overflow: hidden;
   }
   .fill {
+    position: absolute;
+    top: 0;
     height: 100%;
     background: var(--grad-progress);
     border-radius: 2px;
+    transition: background var(--dur) var(--ease);
+  }
+  .zone {
+    position: absolute;
+    top: 0;
+    height: 100%;
+  }
+  .zone.warn {
+    background: var(--warning-soft);
+  }
+  .zone.danger {
+    background: var(--danger-soft);
+  }
+  .zone.muted {
+    background: rgb(0 0 0 / 0.25);
+  }
+  .tone-warn .fill {
+    background: var(--warning);
+  }
+  .tone-danger .fill {
+    background: var(--grad-danger);
+  }
+  .tone-muted .fill {
+    background: var(--text-faint);
+  }
+  .tone-warn .num {
+    color: var(--warning);
+  }
+  .tone-danger .num {
+    color: var(--danger);
+  }
+  .tone-muted .num {
+    color: var(--text-muted);
+  }
+  .tone-warn .thumb {
+    box-shadow: var(--shadow-1), 0 0 8px -1px var(--warning);
+  }
+  .tone-danger .thumb {
+    box-shadow: var(--shadow-1), 0 0 8px -1px var(--danger);
+  }
+  .notch {
+    position: absolute;
+    top: 50%;
+    width: 2px;
+    height: 6px;
+    margin: -3px 0 0 -1px;
+    border-radius: 1px;
+    background: var(--text-faint);
+    opacity: 0.7;
+    pointer-events: none;
+  }
+  .notch.origin {
+    height: 12px;
+    margin-top: -6px;
+    opacity: 1;
+  }
+  .hint {
+    position: absolute;
+    bottom: calc(50% + 14px);
+    transform: translateX(-50%);
+    padding: 2px 6px;
+    border-radius: var(--r-sm);
+    background: var(--grad-3);
+    box-shadow: var(--shadow-1);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .tone-warn .hint {
+    color: var(--warning);
+  }
+  .tone-danger .hint {
+    color: var(--danger);
   }
   .thumb {
     position: absolute;

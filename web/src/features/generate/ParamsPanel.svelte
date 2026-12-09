@@ -8,7 +8,7 @@
   import StructuredPrompt from '$features/prompt/StructuredPrompt.svelte'
   import { session } from '$lib/session.svelte'
   import type { Family, SavedPrompt } from '$lib/types'
-  import { AspectPicker, Dropzone, Field, IconButton, NumberField, SeedField, Segmented, Select, Sheet, Slider } from '$lib/ui'
+  import { AspectPicker, Dropzone, Field, IconButton, NumberField, SeedField, Segmented, Select, Sheet, Slider, type SliderZone } from '$lib/ui'
   import { addFile, uploadUrl } from './actions.svelte'
   import AdvancedGroup from './AdvancedGroup.svelte'
   import DetailerGroup from './DetailerGroup.svelte'
@@ -37,6 +37,18 @@
     session.negative[session.family] = s.negative
     library = false
   }
+  // cfg++ samplers take a small scale, anima burns earlier than sdxl
+  const cfgZones = $derived.by((): SliderZone[] => {
+    const pp = p?.sampler?.endsWith('_cfg_pp')
+    return [
+      { to: 1, tone: 'muted', hint: 'No guidance' },
+      { from: pp ? 2.5 : fam === 'anima' ? 7 : 9.5, tone: 'warn', hint: pp ? 'Too high for CFG++' : 'Burns colors' },
+    ]
+  })
+  const stepZones = $derived.by((): SliderZone[] => [
+    ...(p?.sampler === 'lcm' ? [] : [{ to: 11, tone: 'warn' as const, hint: 'Undercooked' }]),
+    { from: 51, tone: 'muted', hint: 'Little gain' },
+  ])
 </script>
 
 {#if p && info}
@@ -55,7 +67,7 @@
             <IconButton icon="close" label="Remove input image" size="sm" onclick={() => (p.init = null)} />
           </div>
           <Field label="Denoise" info="0 keeps the input, 1 ignores it.">
-            {#snippet children()}<Slider bind:value={p.init!.denoise} min={0} max={1} step={0.01} defaultValue={0.6} />{/snippet}
+            {#snippet children()}<Slider bind:value={p.init!.denoise} min={0} max={1} step={0.01} defaultValue={0.6} zones={[{ to: 0.15, tone: 'muted', hint: 'Barely changes' }, { from: 0.85, tone: 'warn', hint: 'Mostly new image' }]} />{/snippet}
           </Field>
         </div>
       </div>
@@ -109,10 +121,10 @@
     <AspectPicker bind:width={p.width} bind:height={p.height} ratios={ratios} step={fam === 'anima' ? 16 : 64} min={fam === 'anima' ? 256 : 512} />
 
     <Field label="Steps" info="More steps refine details but take longer.">
-      {#snippet children()}<Slider bind:value={p.steps} min={1} max={80} step={1} defaultValue={info.defaults.steps} />{/snippet}
+      {#snippet children()}<Slider bind:value={p.steps} min={1} max={80} step={1} defaultValue={info.defaults.steps} zones={stepZones} />{/snippet}
     </Field>
     <Field label="CFG" info="How strictly the image follows the prompt.">
-      {#snippet children()}<Slider bind:value={p.cfg} min={1} max={20} step={0.5} defaultValue={info.defaults.cfg} />{/snippet}
+      {#snippet children()}<Slider bind:value={p.cfg} min={1} max={20} step={0.5} defaultValue={info.defaults.cfg} zones={cfgZones} />{/snippet}
     </Field>
 
     <div class="two">

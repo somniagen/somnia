@@ -28,7 +28,7 @@
   <Field label="PAG" info="Perturbed attention guidance. Sharper structure for one extra pass per step (on Anima the safe variant, first 70% of steps).">
     {#snippet trailing()}<Toggle bind:checked={p.pag.enabled} size="sm" aria-label="PAG" />{/snippet}
     {#snippet children()}
-      <Slider bind:value={p.pag.scale} min={0} max={10} step={0.1} disabled={!p.pag.enabled} defaultValue={3} />
+      <Slider bind:value={p.pag.scale} min={0} max={10} step={0.1} disabled={!p.pag.enabled} defaultValue={3} zones={[{ from: 5.05, tone: 'warn', hint: 'Artifacts' }]} />
     {/snippet}
   </Field>
   <Field label="CFG rescale" info="Reduces over-saturation at high CFG. 0 is off.">

@@ -10,7 +10,7 @@
   import type { CivitaiFile, CivitaiImage, CivitaiModel, CivitaiVersion } from '$lib/types'
   import { models } from './store.svelte'
   import { useModel } from './use'
-  import { fmtSize, sanitize, thumbUrl } from './util'
+  import { civitaiUrl, fmtSize, sanitize, thumbUrl } from './util'
 
   let {
     model,
@@ -140,7 +140,7 @@
     <div class="detail">
       <div class="head">
         <span class="by">{m.creator?.username ?? ''}</span>
-        <a class="ext" href="https://civitai.com/models/{m.id}?modelVersionId={version.id}" target="_blank" rel="noopener noreferrer">
+        <a class="ext" href={civitaiUrl(m.id, version.id, m.nsfw)} target="_blank" rel="noopener noreferrer">
           <span class="icon">open_in_new</span>
         </a>
         {#if version.baseModel}<span class="base">{version.baseModel}</span>{/if}

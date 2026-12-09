@@ -1,7 +1,7 @@
 <script lang="ts">
   import ModelSelect from '$features/models/ModelSelect.svelte'
   import type { FamilyInfo, GenParams } from '$lib/types'
-  import { Field, NumberField, Segmented, Select, Slider } from '$lib/ui'
+  import { Field, NumberField, Segmented, Select, Slider, type SliderZone } from '$lib/ui'
   import Group from './Group.svelte'
 
   let { p, info }: { p: GenParams; info: FamilyInfo } = $props()
@@ -16,6 +16,11 @@
     } else sp.upscaler = lastModel || info.defaults.secondPass.upscaler
   }
   const same = '__same'
+  // latent upscales stay blurry below 0.5, so the pipeline raises them to it
+  const denoiseZones = $derived.by((): SliderZone[] => [
+    sp.upscaler?.startsWith('latent') ? { to: 0.49, tone: 'danger', hint: 'Latent runs at 0.5' } : { to: 0.15, tone: 'muted', hint: 'Subtle' },
+    { from: 0.62, tone: 'warn', hint: 'Changes composition' },
+  ])
 </script>
 
 <Group id="second" title="Second pass" icon="layers" toggleable bind:enabled={p.secondPass.enabled}>
@@ -29,7 +34,7 @@
   {/if}
   <Field label="Scale" info="Size multiplier of the second pass.">
     {#snippet children()}
-      <Slider bind:value={sp.scale} min={1} max={4} step={0.05} defaultValue={1.5} />
+      <Slider bind:value={sp.scale} min={1} max={4} step={0.05} defaultValue={1.5} zones={[{ from: 2.05, tone: 'warn', hint: 'Duplication risk' }]} />
     {/snippet}
   </Field>
   <Field label="Steps">
@@ -39,7 +44,7 @@
   </Field>
   <Field label="Denoise" info="How much the second pass may change the image.">
     {#snippet children()}
-      <Slider bind:value={sp.denoise} min={0} max={1} step={0.01} defaultValue={0.35} />
+      <Slider bind:value={sp.denoise} min={0} max={1} step={0.01} defaultValue={0.35} zones={denoiseZones} />
     {/snippet}
   </Field>
   <div class="two">

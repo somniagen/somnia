@@ -10,7 +10,7 @@
   import { modelDefaults } from './defaults.svelte'
   import { models } from './store.svelte'
   import { useModel } from './use'
-  import { fmtSize } from './util'
+  import { civitaiUrl, fmtSize } from './util'
 
   const KINDS: { value: ModelKind; label: string }[] = [
     { value: 'checkpoint', label: 'Checkpoints' },
@@ -93,7 +93,7 @@
   }
 
   const link = (m: LocalModel) =>
-    m.civitai?.modelId ? `https://civitai.com/models/${m.civitai.modelId}${m.civitai.versionId ? `?modelVersionId=${m.civitai.versionId}` : ''}` : null
+    m.civitai?.modelId ? civitaiUrl(m.civitai.modelId, m.civitai.versionId, m.civitai.nsfw) : null
 </script>
 
 <div class="lib">

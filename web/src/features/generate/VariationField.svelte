@@ -19,7 +19,7 @@
   {#snippet children(id)}
     {#if v?.enabled}
       <div class="var">
-        <Slider bind:value={() => v.strength, (s) => set({ strength: s })} min={0} max={1} step={0.01} defaultValue={0.1} />
+        <Slider bind:value={() => v.strength, (s) => set({ strength: s })} min={0} max={1} step={0.01} defaultValue={0.1} zones={[{ from: 0.5, tone: 'warn', hint: 'Mostly a new image' }]} />
         <SeedField
           {id}
           bind:value={() => (v.seed >= 0 ? v.seed : lastSeed), (s) => ((lastSeed = s), set({ seed: s }))}

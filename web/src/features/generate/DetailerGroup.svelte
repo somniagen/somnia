@@ -50,10 +50,10 @@
       {/if}
       {#if d.enabled}
         <Field label="Denoise" info="How strongly the detected area is repainted.">
-          {#snippet children()}<Slider bind:value={d.denoise} min={0} max={1} step={0.01} defaultValue={0.4} />{/snippet}
+          {#snippet children()}<Slider bind:value={d.denoise} min={0} max={1} step={0.01} defaultValue={0.4} zones={[{ to: 0.15, tone: 'muted', hint: 'Subtle' }, { from: 0.6, tone: 'warn', hint: 'May change identity' }]} />{/snippet}
         </Field>
         <Field label="Confidence" info="Minimum detection score to keep a region.">
-          {#snippet children()}<Slider bind:value={d.confidence} min={0.05} max={0.95} step={0.01} defaultValue={0.3} />{/snippet}
+          {#snippet children()}<Slider bind:value={d.confidence} min={0.05} max={0.95} step={0.01} defaultValue={0.3} zones={[{ to: 0.15, tone: 'warn', hint: 'False detections' }, { from: 0.7, tone: 'muted', hint: 'Misses some' }]} />{/snippet}
         </Field>
         <Field label="Steps">
           {#snippet children()}<Slider bind:value={d.steps} min={1} max={60} step={1} defaultValue={20} />{/snippet}

@@ -17,6 +17,9 @@ export function snap(v: number, step: number, min = 0) {
   return Number((Math.round((v - min) / step) * step + min).toFixed(d))
 }
 
+// a slider value range worth flagging: tinted on the rail, colors the fill, hint shows while dragging
+export type SliderZone = { from?: number; to?: number; tone: 'warn' | 'danger' | 'muted'; hint?: string }
+
 export type Item<T = string> = { value: T; label?: string; icon?: string; hint?: string; disabled?: boolean }
 
 export function normalize<T>(items: (T | Item<T>)[]): Item<T>[] {

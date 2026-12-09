@@ -1116,7 +1116,7 @@
     {/if}
     <Field label="Grow" info="Expands (or shrinks, below zero) the mask before it is applied.">
       {#snippet children(id)}
-        <Slider {id} label="Grow" bind:value={growPx} min={-64} max={64} step={1} defaultValue={0} editable format={px} />
+        <Slider {id} label="Grow" bind:value={growPx} min={-64} max={64} step={1} defaultValue={0} origin={0} zones={[{ to: -1, tone: 'muted', hint: 'Shrinks' }]} editable format={px} />
       {/snippet}
     </Field>
     <Field label="Feather" info="Softens the exported mask edge. Preview it with the edge view.">

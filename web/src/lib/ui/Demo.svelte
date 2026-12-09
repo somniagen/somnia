@@ -199,6 +199,11 @@
             <Slider {id} label="Denoise" bind:value={denoise} min={0} max={1} step={0.01} defaultValue={0.35} />
           {/snippet}
         </Field>
+        <Field label="Weight">
+          {#snippet children(id)}
+            <Slider {id} label="Weight" value={0.8} min={-2} max={2} step={0.05} origin={0} detents={[1]} zones={[{ to: -0.01, tone: 'danger', hint: 'Inverted' }, { from: 1.55, tone: 'warn', hint: 'Overcooks' }]} defaultValue={1} />
+          {/snippet}
+        </Field>
       </div>
     </Card>
 

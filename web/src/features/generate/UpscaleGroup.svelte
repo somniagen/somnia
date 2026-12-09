@@ -26,7 +26,7 @@
         <div class="tiled">
           <Field label="Denoise">
             {#snippet children()}
-              <Slider bind:value={() => t.denoise, (v) => set({ denoise: v })} min={0} max={1} step={0.01} defaultValue={0.3} />
+              <Slider bind:value={() => t.denoise, (v) => set({ denoise: v })} min={0} max={1} step={0.01} defaultValue={0.3} zones={[{ from: 0.45, tone: 'warn', hint: 'Visible seams' }]} />
             {/snippet}
           </Field>
           <Field label="Steps">
