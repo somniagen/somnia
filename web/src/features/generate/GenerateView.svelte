@@ -143,6 +143,13 @@
         e.preventDefault()
         generate()
       }
+      // text fields keep their own undo
+      const k = e.key.toLowerCase()
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y')) return
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]')) return
+      e.preventDefault()
+      if (k === 'y' || e.shiftKey) session.redo()
+      else session.undo()
     }
     let depth = 0
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')

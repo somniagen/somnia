@@ -55,6 +55,8 @@
   <div class="params">
     <div class="famrow">
       <Segmented items={families} value={session.family} onchange={(f) => session.setFamily(f)} full />
+      <IconButton icon="undo" label="Undo (Ctrl+Z)" disabled={!session.past.length} onclick={() => session.undo()} />
+      <IconButton icon="redo" label="Redo (Ctrl+Shift+Z)" disabled={!session.future.length} onclick={() => session.redo()} />
       <IconButton icon="bookmark_manager" label="Saved configs" onclick={() => (configsOpen = true)} />
     </div>
 

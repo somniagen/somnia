@@ -77,6 +77,13 @@ class Session {
   // anima positive prompt split into quality, subject, artists and prompt sections
   structured = $state(false)
 
+  // undo / redo over family, params and prompts; edits within a short pause count as one step
+  past = $state<string[]>([])
+  future = $state<string[]>([])
+  private cur = ''
+  private burst = false
+  private burstTimer: ReturnType<typeof setTimeout> | undefined
+
   info = $derived<FamilyInfo | null>(this.presets?.families[this.family] ?? null)
   params = $derived<GenParams | null>(this.byFamily[this.family] ?? null)
 
@@ -116,7 +123,51 @@ class Session {
           localStorage.setItem(KEY, JSON.stringify(s))
         } catch {}
       })
+      $effect(() => this.observe(JSON.stringify(this.snap())))
     })
+  }
+
+  private snap() {
+    return $state.snapshot({ family: this.family, byFamily: this.byFamily, positive: this.positive, negative: this.negative })
+  }
+
+  private observe(s: string) {
+    if (s === this.cur) return
+    if (this.cur && !this.burst) {
+      this.past = [...this.past.slice(-99), this.cur]
+      this.future = []
+      this.burst = true
+    }
+    this.cur = s
+    clearTimeout(this.burstTimer)
+    this.burstTimer = setTimeout(() => (this.burst = false), 600)
+  }
+
+  private restore(s: string) {
+    const v = JSON.parse(s)
+    // set first so the observer sees no change
+    this.cur = s
+    this.burst = false
+    this.family = v.family
+    this.byFamily = v.byFamily
+    this.positive = v.positive
+    this.negative = v.negative
+  }
+
+  undo() {
+    const prev = this.past.at(-1)
+    if (prev === undefined) return
+    this.past = this.past.slice(0, -1)
+    this.future = [...this.future, this.cur]
+    this.restore(prev)
+  }
+
+  redo() {
+    const next = this.future.at(-1)
+    if (next === undefined) return
+    this.future = this.future.slice(0, -1)
+    this.past = [...this.past, this.cur]
+    this.restore(next)
   }
 
   defaultSegments(family: Family, kind: 'positive' | 'negative'): PromptSegment[] {
