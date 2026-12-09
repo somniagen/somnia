@@ -5,6 +5,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from .. import auth, config, net
+from ..engine import device
 from ..hub import hub
 
 router = APIRouter(prefix="/api")
@@ -47,4 +48,4 @@ def patch_settings(request: Request, body: dict = Body(...)) -> dict:
 @router.get("/net")
 def get_net() -> dict:
     s = config.settings()
-    return {"lanEnabled": s.lanEnabled, "urls": net.lan_urls(s.port)}
+    return {"lanEnabled": s.lanEnabled, "urls": net.lan_urls(s.port), "device": device.kind(), "memory": device.system_memory()}

@@ -33,6 +33,23 @@ class SampleRequest:
     cfg_rescale: float = 0.0
     # reuse deep model work between similar steps: 0 off, 1 light, 2 fast
     step_cache: int = 0
+    # run only the cond half on some steps, reusing the last guidance direction: 0 off, 1 light, 2 fast
+    cfg_cache: int = 0
+    # guidance only where it matters: illustrious runs cfg for sigma in (0.28, 5.42] and cond alone elsewhere,
+    # anima reuses the last guidance direction below sigma 0.5
+    guidance_interval: bool = False
+    # normalized attention guidance with the negative prompt inside cross attention (anima), 0 off
+    nag_scale: float = 0.0
+    # freeu v2 backbone / skip reweighting (illustrious)
+    freeu: bool = False
+    # adaptive projected guidance: drops the oversaturating part of cfg
+    apg: bool = False
+    # detail daemon amount (0 off): the model is told a slightly lower sigma mid run, leaving more fine detail
+    detail: float = 0.0
+    # anima-2.9b: skip the 12 blocks it added to the base 28 on the layout steps (sigma > 0.75)
+    layer_skip: bool = False
+    # anima: decode with the 2x upscale wan decoder and downscale back (supersampled, less speckle)
+    vae_2x: bool = False
     # img2img / inpaint: init images are already at width x height, mask is L mode (white = repaint)
     init_images: list[Image.Image] | None = None
     mask: Image.Image | None = None
@@ -46,6 +63,10 @@ class SampleRequest:
     # variation seed: base noise is slerped toward noise from this seed (only on the base pass)
     variation_seed: int | None = None
     variation_strength: float = 0.0
+    # random source: "" somnia (comfy compatible), "gpu" / "cpu" draw like a1111 / forge (per image seeds,
+    # ancestral noise from seed + ensd, gpu emulated so every device matches)
+    rng: str = ""
+    ensd: int = 0
 
 
 @dataclass
@@ -55,10 +76,14 @@ class RunContext:
     is_cancelled: Callable[[], bool]
     resolve: Callable[[str], Path]
     preview_every: int = 2
+    wants_preview: Callable[[], bool] = lambda: True
 
     def check(self) -> None:
         if self.is_cancelled():
             raise Cancelled()
+
+    def should_preview(self, step: int, total: int) -> bool:
+        return bool(self.preview_every and step < total and step % max(1, self.preview_every) == 0 and self.wants_preview())
 
 
 class Engine(ABC):

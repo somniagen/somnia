@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { Button, GlowProgressBar, IconButton, InfoTip, Select, Sheet, Skeleton, Toggle, toast } from '$lib/ui'
+  import DownloadControls from './DownloadControls.svelte'
+  import { downloadFailed, isOpen } from './dl'
+  import { Button, IconButton, InfoTip, Select, Sheet, Skeleton, Toggle, toast } from '$lib/ui'
   import { api } from '$lib/api'
   import { live } from '$lib/live.svelte'
   import type { HfCategory, HfFile, HfRepo, HfRepoDetail } from '$lib/types'
@@ -52,7 +54,7 @@
 
   const dlFor = (path: string) =>
     Object.values(live.downloads).find(
-      (d) => d.source === 'hf' && d.repo === full?.id && d.file === path && (d.status === 'queued' || d.status === 'downloading'),
+      (d) => d.source === 'hf' && d.repo === full?.id && d.file === path && isOpen(d),
     )
   const finished = $derived(
     new Set(Object.values(live.downloads).filter((d) => d.source === 'hf' && d.repo === full?.id && d.status === 'done').map((d) => d.file)),
@@ -67,7 +69,7 @@
       await api.hfDownload(full.id, { path: f.path, size: f.size, ...k })
       toast.info('Download started')
     } catch (e) {
-      toast.error('Download failed', { description: e instanceof Error ? e.message : undefined })
+      downloadFailed(e)
     } finally {
       busy[f.path] = false
     }
@@ -112,9 +114,7 @@
                 <span class="fs">{fmtSize(f.size)}</span>
               </div>
               {#if d}
-                <span class="pct">{d.total ? Math.round((d.received / d.total) * 100) : 0}%</span>
-                <IconButton icon="close" label="Cancel" variant="danger" size="sm" onclick={() => api.cancelDownload(d.id)} />
-                <GlowProgressBar class="fp" value={d.total ? d.received / d.total : null} fixed={false} height={3} />
+                <div class="fp"><DownloadControls {d} compact /></div>
               {:else if f.installed || finished.has(f.path)}
                 <span class="ok" aria-label="Installed"><span class="icon">check</span></span>
               {:else}
@@ -187,6 +187,7 @@
   .file {
     position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-2);
     padding: var(--sp-2) var(--sp-3);
@@ -209,19 +210,13 @@
     font-size: var(--fs-sm);
   }
   .fs,
-  .pct {
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-  }
   .ok {
     display: grid;
     color: var(--success);
   }
-  .file :global(.fp) {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+  .fp {
+    flex: 1 1 240px;
+    min-width: 0;
   }
   .desc {
     color: var(--text-muted);

@@ -4,6 +4,8 @@
     value?: number | null
     status?: Status
     fixed?: boolean
+    // the leading edge glow, on for the fixed top bar, off for inline bars
+    glow?: boolean
     height?: number
     label?: string
     class?: string
@@ -13,6 +15,7 @@
     value = 0,
     status = 'running',
     fixed = true,
+    glow = fixed,
     height = 3,
     label = 'Progress',
     class: klass,
@@ -59,7 +62,7 @@
 </script>
 
 <div
-  class={['gpb', status, klass, { fixed, shown, instant, indeterminate, empty: !indeterminate && pct <= 0 }]}
+  class={['gpb', status, klass, { fixed, flat: !glow, shown, instant, indeterminate, empty: !indeterminate && pct <= 0 }]}
   style="--h: {height}px; {style ?? ''}"
   role="progressbar"
   aria-label={label}
@@ -70,7 +73,7 @@
 >
   <div class="fill" style={indeterminate ? '' : `width: ${pct}%`}>
     <span class="shine"></span>
-    <span class="edge"></span>
+    {#if glow}<span class="edge"></span>{/if}
   </div>
 </div>
 
@@ -139,15 +142,29 @@
   .instant .fill {
     transition: none;
   }
+  .flat .fill {
+    border-radius: 2px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--c) 55%, transparent), var(--c));
+    box-shadow: none;
+  }
+  .flat.success .fill {
+    animation: flat-flash 650ms var(--ease) forwards;
+  }
   .shine {
     position: absolute;
     inset: 0;
     overflow: hidden;
-    background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--text) 45%, transparent) 50%, transparent 100%) no-repeat;
-    background-size: 30% 100%;
-    animation: shine 1.8s linear infinite;
     opacity: 0.3;
-    mix-blend-mode: overlay;
+  }
+  .shine::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 30%;
+    background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--text) 45%, transparent) 50%, transparent 100%);
+    will-change: transform;
+    animation: shine 1.8s steps(108) infinite;
   }
   .edge {
     position: absolute;
@@ -158,7 +175,8 @@
     transform: translateY(-50%);
     background: radial-gradient(ellipse at 96% 50%, var(--glow), color-mix(in srgb, var(--glow) 30%, transparent) 35%, transparent 70%);
     filter: blur(5px);
-    animation: pulse 1.6s ease-in-out infinite;
+    will-change: opacity;
+    animation: pulse 1.6s steps(96) infinite;
   }
   .edge::after {
     content: '';
@@ -178,7 +196,7 @@
   }
   .indeterminate .fill {
     width: 35%;
-    animation: indet 1.3s var(--ease) infinite;
+    animation: indet 1.3s steps(78) infinite;
   }
   .success .fill {
     animation: flash 650ms var(--ease) forwards;
@@ -192,10 +210,10 @@
   }
   @keyframes shine {
     from {
-      background-position: -40% 0;
+      transform: translateX(-93%);
     }
     to {
-      background-position: 140% 0;
+      transform: translateX(327%);
     }
   }
   @keyframes pulse {
@@ -229,8 +247,13 @@
       box-shadow: 0 0 6px 0 var(--glow);
     }
   }
+  @keyframes flat-flash {
+    30% {
+      filter: brightness(1.5);
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .shine,
+    .shine::before,
     .edge {
       animation: none;
     }

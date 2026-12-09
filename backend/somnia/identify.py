@@ -107,6 +107,10 @@ async def _run(auto: bool) -> None:
                     model = {k: x for k, x in mraw.items() if k != "modelVersions"} or dict(v.get("model") or {})
                     ver = {k: x for k, x in v.items() if k != "model"}
                     await asyncio.to_thread(_write_sidecar, p, model, ver)
+                    try:
+                        await civitai.save_preview(p.with_suffix(""), ver)
+                    except Exception:
+                        pass
                     found += 1
                 else:
                     await asyncio.to_thread(_mark_miss, p)

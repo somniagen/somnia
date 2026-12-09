@@ -2,7 +2,7 @@
   import { api } from '$lib/api'
   import { live } from '$lib/live.svelte'
   import type { Job } from '$lib/types'
-  import { Button, EmptyState, GlowProgressBar, IconButton, Menu, coarse, toast, tooltip, type MenuItem } from '$lib/ui'
+  import { Button, EmptyState, IconButton, Menu, ProgressBar, coarse, toast, tooltip, type MenuItem } from '$lib/ui'
 
   let { title = true }: { title?: boolean } = $props()
 
@@ -113,8 +113,7 @@
             </div>
             <IconButton icon="stop_circle" label="Cancel" variant="danger" size="sm" onclick={() => cancel(running)} />
           </div>
-          <GlowProgressBar
-            fixed={false}
+          <ProgressBar
             height={2}
             status="running"
             value={live.current && live.current.phase !== 'load' ? live.current.overall : null}

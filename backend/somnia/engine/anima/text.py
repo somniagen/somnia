@@ -130,4 +130,15 @@ def build_qwen3(sd: dict[str, torch.Tensor], dtype: torch.dtype):
 @torch.no_grad()
 def encode_qwen(model, ids: list[int], device) -> torch.Tensor:
     x = torch.tensor([ids], device=device)
-    return model(input_ids=x).last_hidden_state
+    return model(input_ids=x, use_cache=False).last_hidden_state
+
+
+@torch.no_grad()
+def encode_qwen_batch(model, prompts: list[list[int]], device) -> list[torch.Tensor]:
+    length = max(map(len, prompts))
+    if len(prompts) == 1 or (length > 128 and length > 2 * min(map(len, prompts))):
+        return [encode_qwen(model, ids, device) for ids in prompts]
+    # right padding is invisible to every live token in a causal encoder
+    ids = torch.tensor([p + [QWEN_PAD] * (length - len(p)) for p in prompts], device=device)
+    hidden = model(input_ids=ids, use_cache=False).last_hidden_state
+    return [hidden[i:i + 1, :len(p)] for i, p in enumerate(prompts)]

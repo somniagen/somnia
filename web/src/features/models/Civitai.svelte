@@ -2,16 +2,31 @@
   import { EmptyState, SearchField, Select, Skeleton, Surface, Segmented } from '$lib/ui'
   import { api } from '$lib/api'
   import { live } from '$lib/live.svelte'
+  import { session } from '$lib/session.svelte'
   import type { CivitaiModel, CivitaiSearchQuery } from '$lib/types'
   import CivitaiDetail from './CivitaiDetail.svelte'
   import { models } from './store.svelte'
   import { fmtCount, thumbUrl } from './util'
 
+  // filters persist; the base model starts on the family being generated with, since others will not load
+  const KEY = 'somnia.civitai.filters.v2'
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}
+    } catch {
+      return {}
+    }
+  })()
   let q = $state('')
-  let types = $state('LORA')
-  let base = $state('')
-  let sort = $state<NonNullable<CivitaiSearchQuery['sort']>>('Most Downloaded')
-  let period = $state<NonNullable<CivitaiSearchQuery['period']>>('Month')
+  let types = $state<string>(saved.types ?? 'LORA')
+  let base = $state<string>(saved.base ?? (session.family === 'anima' ? 'Anima' : 'Illustrious'))
+  let sort = $state<NonNullable<CivitaiSearchQuery['sort']>>(saved.sort ?? 'Relevance')
+  let period = $state<NonNullable<CivitaiSearchQuery['period']>>(saved.period ?? 'AllTime')
+  $effect(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ types, base, sort, period }))
+    } catch {}
+  })
 
   let items = $state<CivitaiModel[]>([])
   let cursor = $state<string | null>(null)
@@ -40,11 +55,12 @@
     loading = true
     try {
       const res = await api.civitaiSearch(
-        { query: q.trim() || undefined, types, sort, period, baseModels: base || undefined, nsfw, cursor: cursor ?? undefined, limit: 24 },
+        { query: q.trim() || undefined, types, sort, period: q.trim() ? 'AllTime' : period, baseModels: base || undefined, nsfw, cursor: cursor ?? undefined, limit: 24 },
         ctl.signal,
       )
       if (my !== gen) return
       items = reset ? res.items : [...items, ...res.items]
+      void fillPreviews(res.items)
       cursor = res.nextCursor
       if (!res.nextCursor) done = true
     } catch (e) {
@@ -74,10 +90,21 @@
     return () => io.disconnect()
   })
 
+  // first allowed image of the newest version; a hidden one only shows blurred
   const preview = (m: CivitaiModel) => {
-    const v = m.versions[0]
-    const img = v?.images.find((i) => i.type === 'image' && (nsfw || i.nsfwLevel <= 1)) ?? v?.images.find((i) => i.type === 'image')
-    return img ? thumbUrl(img.url) : null
+    const all = m.versions.flatMap((v) => v.images.filter((i) => i.type === 'image'))
+    const ok = all.find((i) => nsfw || i.nsfwLevel <= 1)
+    const img = ok ?? all[0]
+    return img ? { url: thumbUrl(img.url, 450), blur: !ok } : null
+  }
+  // search results sometimes carry no example images; ask for a few so the card is not blank
+  async function fillPreviews(list: CivitaiModel[]) {
+    for (const m of list.filter((x) => !preview(x) && x.versions[0])) {
+      try {
+        const r = await api.civitaiImages(m.versions[0].id, undefined, 4)
+        items = items.map((x) => (x.id === m.id ? { ...x, versions: [{ ...x.versions[0], images: r.items }, ...x.versions.slice(1)] } : x))
+      } catch {}
+    }
   }
   const isInstalled = (m: CivitaiModel) => m.versions.some((v) => v.installed || installedIds.has(v.id))
 
@@ -111,13 +138,14 @@
       size="sm"
       icon="sort"
       items={[
+        { value: 'Relevance', label: 'Relevance' },
         { value: 'Most Downloaded', label: 'Downloads' },
         { value: 'Highest Rated', label: 'Rating' },
         { value: 'Newest', label: 'Newest' },
       ]}
       bind:value={sort}
     />
-    <Select
+    {#if !q.trim()}<Select
       size="sm"
       icon="schedule"
       items={[
@@ -128,7 +156,7 @@
         { value: 'AllTime', label: 'All time' },
       ]}
       bind:value={period}
-    />
+    />{/if}
   </div>
 
   {#if error && !items.length}
@@ -150,7 +178,8 @@
           }}
         >
           <div class="pv">
-            {#if img}<img src={img} alt="" loading="lazy" />{:else}<span class="icon big">image</span>{/if}
+            {#if img}<img src={img.url} alt="" loading="lazy" class:blur={img.blur} />{:else}<span class="icon big">image</span>{/if}
+            {#if m.versions[0]?.baseModel}<span class="bm">{m.versions[0].baseModel}</span>{/if}
             {#if isInstalled(m)}<span class="inst"><span class="icon">check</span></span>{/if}
           </div>
           <div class="info">
@@ -220,6 +249,20 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .pv img.blur {
+    filter: blur(18px) brightness(0.7);
+    transform: scale(1.1);
+  }
+  .bm {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    padding: 1px 6px;
+    border-radius: var(--r-sm);
+    background: var(--scrim);
+    color: var(--text);
+    font-size: var(--fs-xs);
   }
   .big {
     font-size: 40px;

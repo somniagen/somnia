@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConfigLibrary from '$features/configs/ConfigLibrary.svelte'
   import LoraPicker from '$features/models/LoraPicker.svelte'
   import ModelSelect from '$features/models/ModelSelect.svelte'
   import PromptEditor from '$features/prompt/PromptEditor.svelte'
@@ -24,6 +25,7 @@
 
   let lastSeed = $state(Math.floor(Math.random() * 4294967295))
   let library = $state(false)
+  let configsOpen = $state(false)
 
   const families: { value: Family; label: string }[] = [
     { value: 'illustrious', label: 'Illustrious' },
@@ -39,7 +41,10 @@
 
 {#if p && info}
   <div class="params">
-    <Segmented items={families} value={session.family} onchange={(f) => session.setFamily(f)} full />
+    <div class="famrow">
+      <Segmented items={families} value={session.family} onchange={(f) => session.setFamily(f)} full />
+      <IconButton icon="bookmark_manager" label="Saved configs" onclick={() => (configsOpen = true)} />
+    </div>
 
     {#if p.init}
       <div class="init">
@@ -148,6 +153,9 @@
   <Sheet bind:open={library} title="Saved prompts" width={520}>
     <PromptLibrary onload={loadPrompt} />
   </Sheet>
+  <Sheet bind:open={configsOpen} title="Saved configs" width={520}>
+    <ConfigLibrary onload={() => (configsOpen = false)} />
+  </Sheet>
 {/if}
 
 <style>
@@ -155,6 +163,15 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-4);
+  }
+  .famrow {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .famrow > :global(:first-child) {
+    flex: 1;
+    min-width: 0;
   }
   .two {
     display: grid;

@@ -149,11 +149,20 @@
       top 0.2s ease,
       width 0.2s ease,
       height 0.2s ease;
-    animation: breathe 1.4s ease-in-out infinite;
+  }
+  /* fading a second outline keeps the huge scrim shadow from repainting every frame */
+  .area::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    outline: 1.5px solid var(--accent);
+    opacity: 0;
+    will-change: opacity;
+    animation: breathe 1.4s steps(84) infinite;
   }
   @keyframes breathe {
     50% {
-      outline-color: var(--accent);
+      opacity: 1;
     }
   }
   .wait {

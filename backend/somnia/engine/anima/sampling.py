@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from typing import Callable
 
 import numpy as np
 import torch
 
-SAMPLERS = ["er_sde", "euler", "euler_a", "dpmpp_2m", "res_multistep"]
+SAMPLERS = ["er_sde", "euler", "euler_a", "dpmpp_2m", "res_multistep", "gradient_estimation", "euler_cfg_pp"]
 SCHEDULERS = ["simple", "normal", "beta", "beta57", "sgm_uniform", "linear_quadratic"]
 
 
@@ -36,7 +37,8 @@ class FlowSchedule:
         return float(self.sigma(torch.tensor(1.0 - p)))
 
 
-def _beta_ppf(q: np.ndarray, a: float, b: float) -> np.ndarray:
+@lru_cache(maxsize=2)
+def _beta_table(a: float, b: float):
     s = np.linspace(0.0, 1.0, 200001)
     x = 0.5 * (1 - np.cos(np.pi * s))
     dx = 0.5 * np.pi * np.sin(np.pi * s)
@@ -44,7 +46,11 @@ def _beta_ppf(q: np.ndarray, a: float, b: float) -> np.ndarray:
         f = np.where((x > 0) & (x < 1), x ** (a - 1) * (1 - x) ** (b - 1) * dx, 0.0)
     cdf = np.concatenate([[0.0], np.cumsum((f[1:] + f[:-1]) * 0.5 * np.diff(s))])
     cdf /= cdf[-1]
-    return np.interp(q, cdf, x)
+    return cdf, x
+
+
+def _beta_ppf(q: np.ndarray, a: float, b: float) -> np.ndarray:
+    return np.interp(q, *_beta_table(a, b))
 
 
 def get_sigmas(sched: FlowSchedule, scheduler: str, steps: int) -> torch.Tensor:
@@ -156,25 +162,53 @@ def sample(name: str, model: Denoiser, x: torch.Tensor, sigmas: torch.Tensor, sc
         return _er_sde(model, x, sig, sched, seed)
     if name == "res_multistep":
         return _res_multistep(model, x, sig)
+    if name == "gradient_estimation":
+        return _gradient_estimation(model, x, sig)
+    if name == "euler_cfg_pp":
+        # cfg++ (chung et al. 2024): the step renoises with the uncond noise, cfg works as 0-2 scale
+        for i in range(n):
+            d0 = model(x, sig[i], i)
+            s, sn = sig[i], sig[i + 1]
+            x = (1 - sn) * d0 + sn * (x - (1 - s) * model.uncond) / s
+        return x
     raise ValueError(f"unknown sampler {name}")
 
 
 def _res_multistep(model: Denoiser, x, sig):
-    old = old_s = None
+    # exponential integrator in the flow half log snr lambda = log((1 - s) / s). comfy uses -log(s) for every model,
+    # which keeps the first order term exact but puts the second order coefficients in the wrong time variable
+    def lam(s):
+        return math.log((1 - s) / s)
+
+    old = None
     for i in range(len(sig) - 1):
         d0 = model(x, sig[i], i)
         s, sn = sig[i], sig[i + 1]
-        if sn == 0 or old is None:
-            x = x + (x - d0) / s * (sn - s)
+        if sn == 0 or old is None or s >= 1 or sig[i - 1] >= 1:
+            x = (sn / s) * x + (1 - sn / s) * d0
         else:
-            t, t_old, t_next = -math.log(s), -math.log(old_s), -math.log(sn)
-            h = t_next - t
-            c2 = (-math.log(sig[i - 1]) - t_old) / h
+            h = lam(sn) - lam(s)
+            c2 = (lam(sig[i - 1]) - lam(s)) / h
             phi1 = math.expm1(-h) / -h
             phi2 = (phi1 - 1.0) / -h
             b2 = phi2 / c2 if c2 else 0.0
-            x = math.exp(-h) * x + h * ((phi1 - b2) * d0 + b2 * old)
-        old, old_s = d0, sn
+            x = (sn / s) * x + (1 - sn) * h * ((phi1 - b2) * d0 + b2 * old)
+        old = d0
+    return x
+
+
+def _gradient_estimation(model: Denoiser, x, sig, gamma: float = 2.0):
+    # euler with the direction extrapolated from the previous one, same cost per step
+    old = None
+    for i in range(len(sig) - 1):
+        d0 = model(x, sig[i], i)
+        d = (x - d0) / sig[i]
+        dt = sig[i + 1] - sig[i]
+        if old is None:
+            x = x + d * dt
+        else:
+            x = x + (d + (gamma - 1) * (d - old)) * dt
+        old = d
     return x
 
 

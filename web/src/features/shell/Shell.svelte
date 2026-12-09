@@ -3,6 +3,8 @@
   import { live } from '$lib/live.svelte'
   import { plugins } from '$lib/plugins.svelte'
   import { GlowProgressBar, Toaster, mobile, toast, tooltip } from '$lib/ui'
+  import AssetOffer from '$features/assets/AssetOffer.svelte'
+  import { errorFix } from '$features/models/dl'
   import Logo from './Logo.svelte'
   import StatusLine from './StatusLine.svelte'
   import { phaseValue } from './status'
@@ -53,7 +55,13 @@
         const key = `${d.id}:${d.status}`
         if (notified.has(key)) return
         if (d.status === 'done') toast.success(`${d.name} downloaded`)
-        else if (d.status === 'error') toast.error(`${d.name} failed`, { description: d.error ?? undefined })
+        else if (d.status === 'error') {
+          const fix = errorFix(d.errorCode)
+          toast.error(`${d.name} failed`, {
+            description: d.error ?? undefined,
+            action: fix ? { label: fix.label, run: () => (location.hash = fix.href) } : undefined,
+          })
+        }
         else return
         notified.add(key)
       }
@@ -65,6 +73,7 @@
 
 <GlowProgressBar {value} {status} fixed />
 <Toaster />
+<AssetOffer />
 
 <div class="app">
 <StatusLine />

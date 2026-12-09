@@ -9,6 +9,8 @@
   import { session } from '$lib/session.svelte'
   import type { GalleryItem } from '$lib/types'
   import { Button, EmptyState, IconButton, Kbd, Menu, Sheet, Skeleton, mobile, reducedMotion, toast, type MenuItem } from '$lib/ui'
+  import Onboarding from '$features/assets/Onboarding.svelte'
+  import { assets } from '$features/assets/store.svelte'
   import { addFile } from './actions.svelte'
   import ParamsPanel from './ParamsPanel.svelte'
   import Preview from './Preview.svelte'
@@ -82,17 +84,22 @@
   })
 
   const repeating = $derived(live.queue.some((j) => j.repeat))
+  const onb = $derived(assets.report?.firstRun ? assets.suggested.length > 0 : assets.required.length > 0)
 
   async function generate(count?: number, repeat = false) {
     if (busy || !ready) return
-    if (!session.params?.model) return toast.error('Pick a model first')
+    if (!session.params?.model) {
+      const base = assets.items.filter((a) => a.group === 'base').map((a) => a.id)
+      if (assets.report?.firstRun && assets.offer(base, 'Somnia needs a base model to generate')) return
+      return toast.error('Pick a model first')
+    }
     busy = true
     try {
       await session.generate(count, repeat)
       follow = true
       if (count && count > 1) toast.success(`Queued ${count}`)
     } catch (e) {
-      toast.error('Could not queue', { description: e instanceof Error ? e.message : String(e) })
+      if (!assets.handle(e)) toast.error('Could not queue', { description: e instanceof Error ? e.message : String(e) })
     } finally {
       busy = false
     }
@@ -255,7 +262,10 @@
         </button>
       </div>
     </div>
-    <div class="mscroll" bind:this={scroller} {onscroll}>{@render panel()}</div>
+    <div class="mscroll" bind:this={scroller} {onscroll}>
+      {#if onb}<div class="onbm"><Onboarding /></div>{/if}
+      {@render panel()}
+    </div>
     <div class="mfoot">{@render genButtons()}</div>
   </div>
 {:else}
@@ -286,6 +296,7 @@
           </button>
         {/if}
       </div>
+      {#if onb}<div class="onbw"><Onboarding /></div>{/if}
       <div class="pv">
         <Preview item={shown} live={follow} onopen={() => (lightbox = Math.max(0, live.recent.findIndex((i) => i.id === shown?.id)))} onbacktolive={() => (follow = true)} />
       </div>
@@ -314,6 +325,16 @@
 {/if}
 
 <style>
+  .onbw {
+    flex: none;
+    max-height: 62%;
+    overflow: auto;
+    width: min(720px, 100%);
+    margin: 0 auto var(--sp-3);
+  }
+  .onbm {
+    padding: var(--sp-3) var(--sp-3) 0;
+  }
   .gen {
     display: flex;
     height: 100%;

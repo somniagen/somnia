@@ -1,12 +1,16 @@
 <script lang="ts">
+  import DownloadControls from './DownloadControls.svelte'
+  import ExampleViewer from './ExampleViewer.svelte'
+  import { downloadFailed, isOpen } from './dl'
   import { untrack } from 'svelte'
-  import { Button, Chip, GlowProgressBar, IconButton, InfoTip, Modal, Select, Sheet, Skeleton, mobile, toast } from '$lib/ui'
+  import { Button, Chip, IconButton, InfoTip, Select, Sheet, Skeleton, toast } from '$lib/ui'
   import { api } from '$lib/api'
   import { live } from '$lib/live.svelte'
   import { session } from '$lib/session.svelte'
-  import type { CivitaiImage, CivitaiModel, CivitaiVersion } from '$lib/types'
+  import type { CivitaiFile, CivitaiImage, CivitaiModel, CivitaiVersion } from '$lib/types'
   import { models } from './store.svelte'
-  import { fmtSize, paramsFromMeta, sanitize, thumbUrl } from './util'
+  import { useModel } from './use'
+  import { fmtSize, sanitize, thumbUrl } from './util'
 
   let {
     model,
@@ -20,7 +24,8 @@
   let imgCursor = $state<string | null>(null)
   let imgLoading = $state(false)
   let showMore = $state(false)
-  let light = $state<CivitaiImage | null>(null)
+  let otherFiles = $state(false)
+  let lightIndex = $state(0)
   let lightOpen = $state(false)
   let busy = $state<Record<number, boolean>>({})
   let token = $state(true)
@@ -29,15 +34,23 @@
   const version = $derived<CivitaiVersion | undefined>(m?.versions.find((v) => v.id === versionId) ?? m?.versions[0])
   const nsfw = $derived(live.settings?.showNsfw ?? false)
   const visible = $derived(images.filter((i) => nsfw || i.nsfwLevel <= 1))
+  const hidden = $derived(images.length - visible.length)
   const missingMeta = $derived(visible.length > 0 && visible.every((i) => !i.meta?.prompt))
   const html = $derived(sanitize((version?.description || m?.description || '').trim()))
-  const installedVersions = $derived(new Set(models.list.map((x) => x.civitai?.versionId)))
+  const local = $derived(version ? models.list.find((x) => x.civitai?.versionId === version.id) : undefined)
+  // the primary safetensors file is what most people want, the rest folds away
+  const files = $derived.by(() => {
+    const fs = version?.files ?? []
+    const main = fs.find((f) => f.primary) ?? fs.find((f) => f.format === 'SafeTensor') ?? fs[0]
+    return { main, rest: fs.filter((f) => f !== main) }
+  })
 
   $effect(() => {
     if (!open || !model) return
     full = null
     versionId = (initialVersion && model.versions.some((v) => v.id === initialVersion) ? initialVersion : model.versions[0]?.id) ?? 0
     showMore = false
+    otherFiles = false
     const id = model.id
     api
       .civitaiModel(id)
@@ -77,8 +90,8 @@
   })
 
   const dlFor = (fileName: string, vid: number) =>
-    Object.values(live.downloads).find((d) => d.versionId === vid && (d.status === 'queued' || d.status === 'downloading') && (d.name === fileName || d.name.includes(fileName)))
-    ?? Object.values(live.downloads).find((d) => d.versionId === vid && (d.status === 'queued' || d.status === 'downloading'))
+    Object.values(live.downloads).find((d) => d.versionId === vid && isOpen(d) && (d.name === fileName || d.name.includes(fileName)))
+    ?? Object.values(live.downloads).find((d) => d.versionId === vid && isOpen(d))
 
   async function download(fileId: number) {
     if (!version) return
@@ -87,62 +100,59 @@
       await api.download(version.id, fileId)
       toast.info('Download started')
     } catch (e) {
-      toast.error('Download failed', { description: e instanceof Error ? e.message : undefined })
+      downloadFailed(e)
     } finally {
       busy[fileId] = false
     }
   }
 
-  const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast.info('Copied'))
+  function addTrigger(w: string) {
+    session.addBoilerplate(w, 'positive', 'copper')
+    toast.success('Added to prompt', { description: w })
+  }
 
-  function usePrompt(i: CivitaiImage) {
-    if (!i.meta?.prompt) return
-    session.setPrompt(i.meta.prompt, i.meta.negativePrompt)
-    toast.success('Prompt applied')
-  }
-  function useAll(i: CivitaiImage) {
-    if (!i.meta) return
-    session.applyParams(paramsFromMeta(i.meta, session.info?.samplers ?? []))
-    toast.success('Params applied')
-  }
   function openLight(i: CivitaiImage) {
-    light = i
+    lightIndex = visible.indexOf(i)
     lightOpen = true
   }
-  function step(d: number) {
-    if (!light) return
-    const idx = visible.findIndex((i) => i.id === light!.id)
-    const n = visible[idx + d]
-    if (n) light = n
-  }
-  const paramLine = (i: CivitaiImage) =>
-    [i.meta?.sampler, i.meta?.steps && `${i.meta.steps} steps`, i.meta?.cfgScale && `cfg ${i.meta.cfgScale}`, i.meta?.Size, i.meta?.seed && `seed ${i.meta.seed}`]
-      .filter(Boolean)
-      .join('  ')
+  const fileMeta = (f: CivitaiFile) => [fmtSize(f.sizeKB * 1000), f.fp, f.format].filter(Boolean).join(' / ')
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (!lightOpen) return
-    if (e.key === 'ArrowLeft') step(-1)
-    else if (e.key === 'ArrowRight') step(1)
-  }}
-/>
+{#snippet fileRow(f: CivitaiFile)}
+  {@const d = dlFor(f.name, version!.id)}
+  <div class="file">
+    <div class="fm">
+      <span class="fn" title={f.name}>{f.name}</span>
+      <span class="fs">{fileMeta(f)}</span>
+    </div>
+    {#if d}
+      <div class="fp"><DownloadControls {d} compact /></div>
+    {:else if local && f.primary}
+      <span class="ok"><span class="icon">check</span></span>
+    {:else}
+      <Button size="sm" variant={f === files.main ? 'primary' : 'default'} icon="download" loading={busy[f.id]} onclick={() => download(f.id)}>Get</Button>
+    {/if}
+  </div>
+{/snippet}
 
-<Sheet bind:open title={m?.name ?? ''} width={920} snaps={[0.92]}>
+<Sheet bind:open title={m?.name ?? ''} width={960} snaps={[0.92]}>
   {#if m && version}
     <div class="detail">
       <div class="head">
         <span class="by">{m.creator?.username ?? ''}</span>
-        <a class="ext" href="https://civitai.com/models/{m.id}" target="_blank" rel="noopener noreferrer">
+        <a class="ext" href="https://civitai.com/models/{m.id}?modelVersionId={version.id}" target="_blank" rel="noopener noreferrer">
           <span class="icon">open_in_new</span>
         </a>
+        {#if version.baseModel}<span class="base">{version.baseModel}</span>{/if}
         <div class="grow"></div>
         <Select
           size="sm"
           items={m.versions.map((v) => ({ value: v.id, label: v.name, hint: v.baseModel }))}
           bind:value={versionId}
         />
+        {#if local && (local.kind === 'lora' || local.kind === 'checkpoint')}
+          <Button size="sm" variant="primary" icon={local.kind === 'lora' ? 'add' : 'check_circle'} onclick={() => useModel(local)}>Use</Button>
+        {/if}
       </div>
 
       {#if html}
@@ -152,60 +162,52 @@
 
       {#if version.trainedWords.length}
         <div class="words">
-          {#each version.trainedWords as w}<Chip label={w} onclick={() => copy(w)} />{/each}
+          {#each version.trainedWords as w}<Chip size="sm" icon="add" color="--tag-lora" label={w} title="Add to prompt" style="max-width: 320px" onclick={() => addTrigger(w)} />{/each}
           <IconButton
-            icon="lock_add"
-            label="Add as boilerplate"
+            icon="content_copy"
+            label="Copy trigger words"
             size="sm"
-            onclick={() => {
-              session.addBoilerplate(version.trainedWords.join(', '))
-              toast.success('Added to prompt')
-            }}
+            onclick={() => navigator.clipboard?.writeText(version.trainedWords.join(', ')).then(() => toast.info('Copied'))}
           />
         </div>
       {/if}
 
-      <div class="files">
-        {#each version.files as f, fi (fi)}
-          {@const d = dlFor(f.name, version.id)}
-          <div class="file">
-            <div class="fm">
-              <span class="fn" title={f.name}>{f.name}</span>
-              <span class="fs">{fmtSize(f.sizeKB * 1000)}{f.fp ? ` / ${f.fp}` : ''}{f.format ? ` / ${f.format}` : ''}</span>
-            </div>
-            {#if d}
-              <span class="pct">{d.total ? Math.round((d.received / d.total) * 100) : 0}%</span>
-              <IconButton icon="close" label="Cancel" variant="danger" size="sm" onclick={() => api.cancelDownload(d.id)} />
-              <GlowProgressBar class="fp" value={d.total ? d.received / d.total : null} fixed={false} height={3} />
-            {:else if installedVersions.has(version.id) && f.primary}
-              <span class="ok"><span class="icon">check</span></span>
-            {:else}
-              <Button size="sm" variant="primary" icon="download" loading={busy[f.id]} onclick={() => download(f.id)}>Get</Button>
+      {#if files.main}
+        <div class="files">
+          {@render fileRow(files.main)}
+          {#if files.rest.length}
+            <button type="button" class="more" onclick={() => (otherFiles = !otherFiles)}>
+              {otherFiles ? 'Hide other files' : `Other files (${files.rest.length})`}
+            </button>
+            {#if otherFiles}
+              {#each files.rest as f (f.id)}{@render fileRow(f)}{/each}
             {/if}
-          </div>
-        {/each}
-      </div>
+          {/if}
+        </div>
+      {/if}
 
       <div class="ex">
         <div class="exh">
           <span>Examples</span>
+          {#if hidden}<span class="hid">{hidden} hidden</span>{/if}
           {#if missingMeta && !token}
             <InfoTip text="Civitai hides example prompts without an API token. Add one in settings." />
           {/if}
         </div>
         <div class="gal">
-          {#each visible as i, ii (ii)}
-            <button type="button" class="thumb" onclick={() => openLight(i)}>
+          {#each visible as i (i.id)}
+            <button type="button" class="thumb" style="aspect-ratio: {i.width || 3} / {i.height || 4}" onclick={() => openLight(i)}>
               {#if i.type === 'video'}
                 <video src={i.url} muted loop playsinline preload="metadata"></video>
+                <span class="vid icon">play_circle</span>
               {:else}
-                <img src={thumbUrl(i.url, 300)} alt="" loading="lazy" />
+                <img src={thumbUrl(i.url, 450)} alt="" loading="lazy" />
               {/if}
-              {#if i.meta?.prompt}<span class="has icon">notes</span>{/if}
+              {#if i.meta?.prompt}<span class="has icon" title="Has generation data">tune</span>{/if}
             </button>
           {/each}
           {#if imgLoading}
-            {#each Array(4) as _}<Skeleton height="180px" radius="var(--r-md)" />{/each}
+            {#each Array(4) as _}<Skeleton height="220px" radius="var(--r-md)" />{/each}
           {/if}
         </div>
         {#if imgCursor && !imgLoading}
@@ -216,37 +218,7 @@
   {/if}
 </Sheet>
 
-<Modal bind:open={lightOpen} title="" width={1000}>
-  {#if light}
-    <div class="lb" class:stack={mobile.current}>
-      <div class="lbi">
-        {#if light.type === 'video'}
-          <video src={light.url} controls loop autoplay muted playsinline></video>
-        {:else}
-          <img src={light.url} alt="" />
-        {/if}
-        <div class="nav">
-          <IconButton icon="chevron_left" label="Previous" variant="default" onclick={() => step(-1)} />
-          <IconButton icon="chevron_right" label="Next" variant="default" onclick={() => step(1)} />
-        </div>
-      </div>
-      <div class="lbm">
-        {#if light.meta?.prompt}
-          <p class="pr">{light.meta.prompt}</p>
-          {#if light.meta.negativePrompt}<p class="pr neg">{light.meta.negativePrompt}</p>{/if}
-          <p class="pl">{paramLine(light)}</p>
-          <div class="acts">
-            <Button size="sm" variant="primary" icon="edit_note" onclick={() => usePrompt(light!)}>Use prompt</Button>
-            <Button size="sm" icon="tune" onclick={() => useAll(light!)}>Use all params</Button>
-            <IconButton icon="content_copy" label="Copy prompt" onclick={() => copy(light!.meta!.prompt!)} />
-          </div>
-        {:else}
-          <p class="pl">No prompt available</p>
-        {/if}
-      </div>
-    </div>
-  {/if}
-</Modal>
+<ExampleViewer images={visible} bind:index={lightIndex} bind:open={lightOpen} />
 
 <style>
   .detail {
@@ -318,6 +290,7 @@
   .file {
     position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-2);
     padding: var(--sp-2) var(--sp-3);
@@ -337,20 +310,17 @@
     white-space: nowrap;
     font-size: var(--fs-sm);
   }
-  .fs,
-  .pct {
-    color: var(--text-muted);
+  .fs {
+    color: var(--text-faint);
     font-size: var(--fs-xs);
   }
   .ok {
     display: grid;
     color: var(--success);
   }
-  .file :global(.fp) {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+  .fp {
+    flex: 1 1 240px;
+    min-width: 0;
   }
   .exh {
     display: flex;
@@ -359,14 +329,18 @@
     margin-bottom: var(--sp-2);
   }
   .gal {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: var(--sp-2);
+    columns: 4 160px;
+    column-gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+  }
+  .gal > :global(*) {
+    break-inside: avoid;
     margin-bottom: var(--sp-2);
   }
   .thumb {
     position: relative;
-    aspect-ratio: 3 / 4;
+    display: block;
+    width: 100%;
     padding: 0;
     border: 1px solid var(--hairline);
     border-radius: var(--r-md);
@@ -383,6 +357,26 @@
     height: 100%;
     object-fit: cover;
   }
+  .vid {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    color: var(--text);
+    font-size: 36px;
+    pointer-events: none;
+  }
+  .base {
+    padding: 1px 6px;
+    border-radius: var(--r-sm);
+    background: var(--surface-3);
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+  .hid {
+    color: var(--text-faint);
+    font-size: var(--fs-xs);
+  }
   .has {
     position: absolute;
     right: 4px;
@@ -392,74 +386,5 @@
     background: var(--scrim);
     color: var(--text);
     font-size: 16px;
-  }
-  .lb {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    gap: var(--sp-4);
-  }
-  .lb.stack {
-    grid-template-columns: 1fr;
-  }
-  .lb.stack .lbm {
-    max-height: none;
-    overflow: visible;
-  }
-  .lb.stack .lbi img,
-  .lb.stack .lbi video {
-    max-height: 55dvh;
-  }
-  .lbi {
-    position: relative;
-    display: grid;
-    place-items: center;
-    background: var(--surface-1);
-    border-radius: var(--r-md);
-    overflow: hidden;
-  }
-  .lbi img,
-  .lbi video {
-    max-width: 100%;
-    max-height: 70vh;
-    object-fit: contain;
-  }
-  .nav {
-    position: absolute;
-    inset: auto 0 8px 0;
-    display: flex;
-    justify-content: space-between;
-    padding: 0 8px;
-    pointer-events: none;
-  }
-  .nav :global(button) {
-    pointer-events: auto;
-  }
-  .lbm {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
-    min-width: 0;
-    max-height: 70vh;
-    overflow-y: auto;
-  }
-  .pr {
-    margin: 0;
-    font-size: var(--fs-sm);
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-  .neg {
-    color: var(--text-muted);
-  }
-  .pl {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    white-space: pre-wrap;
-  }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-2);
   }
 </style>

@@ -112,8 +112,13 @@ def remove_bg(gid: str) -> dict:
 
     # stay off the gpu while a generation holds it
     busy = any(j["status"] == "running" for j in jobs.queue_list())
+    from .. import assets
+
     with _bg_lock:
-        out = bgremove.remove_background(img, cpu=busy)
+        try:
+            out = bgremove.remove_background(img, cpu=busy)
+        except assets.Missing as e:
+            raise assets.http_error(e)
         if not config.settings().keepModelsLoaded:
             bgremove.release()
     item = gallery.save_derived(out, src, "nobg")

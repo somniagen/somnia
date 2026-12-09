@@ -5,6 +5,7 @@ import asyncio
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
+from .. import assets
 from .. import identify as ident
 from .. import model_defaults, models
 from ..downloads import _broadcast
@@ -25,6 +26,7 @@ async def list_models(kind: str | None = None):
 async def rescan():
     items = await asyncio.to_thread(models.rescan)
     _broadcast({"type": "models_changed"})
+    assets.notify()
     ident.start(auto=True)
     return ident.decorate(items)
 
@@ -84,4 +86,5 @@ async def delete(model_id: str):
     except FileNotFoundError:
         raise HTTPException(404, "model not found")
     _broadcast({"type": "models_changed"})
+    assets.notify()
     return {"ok": True}

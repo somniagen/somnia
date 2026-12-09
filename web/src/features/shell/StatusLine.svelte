@@ -1,6 +1,6 @@
 <script lang="ts">
   import { live } from '$lib/live.svelte'
-  import { eta, statusText } from './status'
+  import { eta, gb, statusText, stepRate } from './status'
 
   let finished = $state(false)
   let expanded = $state(false)
@@ -21,6 +21,8 @@
   const open = $derived(running || finished || !!err)
   const text = $derived(running ? statusText(live.current) : 'Done')
   const remain = $derived(running ? eta(live.current?.etaSec) : '')
+  const rate = $derived(running ? stepRate(live.current?.stepSec) : '')
+  const st = $derived(running ? live.stats : null)
 </script>
 
 <div class="sl" class:open class:run={running && !err} role="status" aria-live="polite">
@@ -35,7 +37,13 @@
       {:else}
         <span class="dot" class:run={running}></span>
         <span class="txt">{text}</span>
+        {#if rate}<span class="dim">{rate}</span>{/if}
         <span class="grow"></span>
+        {#if st}
+          {#if st.gpu !== null}<span class="dim stat"><b>GPU</b> {Math.round(st.gpu)}%</span>{/if}
+          {#if st.vram}<span class="dim stat wide"><b>{st.vram.unified ? 'GPU mem' : 'VRAM'}</b> {gb(st.vram.used, st.vram.total)}</span>{/if}
+          <span class="dim stat wide"><b>RAM</b> {gb(st.ram.used, st.ram.total)}</span>
+        {/if}
         {#if remain}<span class="dim">{remain}</span>{/if}
         {#if queued > 0}<span class="dim">{queued} queued</span>{/if}
       {/if}
@@ -54,18 +62,30 @@
     position: relative;
     z-index: 11;
   }
+  /* running animations tick at 60 fps on their own layers, every browser frame during a job takes gpu time from generation */
   .sl.run {
-    background: var(--stripes), var(--grad-1);
-    background-size: 22.63px 22.63px, auto;
-    animation: crawl 1.2s linear infinite;
+    overflow: hidden;
+  }
+  .sl.run::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -22.63px;
+    width: calc(100% + 22.63px);
+    background: var(--stripes);
+    background-size: 22.63px 22.63px;
+    pointer-events: none;
+    will-change: transform;
+    animation: crawl 1.2s steps(72) infinite;
   }
   @keyframes crawl {
     to {
-      background-position: 22.63px 0, 0 0;
+      transform: translateX(22.63px);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .sl.run {
+    .sl.run::before {
       animation: none;
     }
   }
@@ -74,6 +94,7 @@
     border-bottom-color: var(--hairline);
   }
   .in {
+    position: relative;
     overflow: hidden;
     min-height: 0;
   }
@@ -104,6 +125,15 @@
   .grow {
     flex: 1;
   }
+  .stat b {
+    font-weight: inherit;
+    color: var(--text-faint);
+  }
+  @media (max-width: 640px) {
+    .stat.wide {
+      display: none;
+    }
+  }
   .dot {
     flex: none;
     width: 6px;
@@ -113,7 +143,7 @@
   }
   .dot.run {
     background: var(--grad-accent-hi);
-    animation: pulse 1.4s ease-in-out infinite;
+    animation: pulse 1.4s steps(84) infinite;
   }
   @keyframes pulse {
     50% {

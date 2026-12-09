@@ -50,6 +50,12 @@ export interface FinalUpscale {
   tiled?: TiledRefine | null
 }
 
+export interface GenRuntime {
+  device: string
+  nvidiaOptimizations?: boolean
+  mlx?: boolean
+}
+
 export interface Variation {
   enabled: boolean
   // -1 = random per job
@@ -88,6 +94,22 @@ export interface GenParams {
   cfgRescale: number
   // reuse deep model work between similar steps: 0 off, 1 light, 2 fast
   stepCache?: number
+  // run only the cond half on some late steps, reusing the last guidance direction: 0 off, 1 light, 2 fast
+  cfgCache?: number
+  // guidance only where it matters (illustrious sigma (0.28, 5.42], anima reuses the direction below sigma 0.5)
+  guidanceInterval?: boolean
+  // normalized attention guidance with the negative prompt (anima), works at cfg 1
+  nag?: { enabled: boolean; scale: number }
+  // freeu v2 (illustrious)
+  freeu?: boolean
+  // adaptive projected guidance instead of plain cfg
+  apg?: boolean
+  // detail daemon: the model is told a slightly lower noise level mid run
+  detail?: { enabled: boolean; amount: number }
+  // anima-2.9b: skip its added blocks on the layout steps
+  layerSkip?: boolean
+  // anima: supersampled decode through the 2x upscale decoder
+  vae2x?: boolean
   secondPass: SecondPass
   detailers: DetailerPass[]
   upscale: FinalUpscale
@@ -98,6 +120,12 @@ export interface GenParams {
   segments?: { positive: PromptSegment[]; negative: PromptSegment[] } | null
   // variation seed: the base noise is blended toward noise from variation.seed
   variation?: Variation | null
+  // set by the server on saved images: global settings that changed the pixels, ignored on reuse
+  runtime?: GenRuntime | null
+  // illustrious random source: missing = somnia (comfy compatible), 'gpu' / 'cpu' draw like a1111 / forge
+  rng?: 'gpu' | 'cpu' | null
+  // a1111 eta noise seed delta, offsets the ancestral noise seed in rng modes
+  ensd?: number
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
@@ -165,6 +193,8 @@ export interface Progress {
   total: number
   overall: number
   etaSec: number | null
+  // smoothed seconds per denoising step, null outside sampling phases
+  stepSec?: number | null
   preview: string | null
   label?: string | null
   // area being rendered (detailer, tiled refine), fractions of the whole image
@@ -186,6 +216,8 @@ export interface GalleryItem {
   height: number
   seed: number
   createdAt: number
+  // generation wall time in ms (whole job), missing on imported and older images
+  genMs?: number | null
   params: GenParams | null
   stackId?: string | null
   // saved back from an external editor; sourceId is the image it was opened from
@@ -284,6 +316,29 @@ export interface CivitaiImage {
     Size?: string
     [k: string]: unknown
   } | null
+  username?: string | null
+  reactions?: number
+}
+
+export interface CivitaiResource {
+  kind: 'lora' | 'checkpoint' | 'embedding'
+  name?: string
+  hash?: string | null
+  weight?: number | null
+  versionId?: number
+  modelId?: number | null
+  versionName?: string | null
+  modelName?: string | null
+  baseModel?: string | null
+  // local model id used for it, null when missing
+  local: string | null
+  // local is another version of the same civitai model
+  substitute: boolean
+}
+
+export interface CivitaiExampleParams {
+  params: Partial<GenParams>
+  resources: CivitaiResource[]
 }
 
 export interface CivitaiVersion {
@@ -314,7 +369,7 @@ export interface CivitaiModel {
 export interface CivitaiSearchQuery {
   query?: string
   types?: string
-  sort?: 'Highest Rated' | 'Most Downloaded' | 'Newest'
+  sort?: 'Relevance' | 'Highest Rated' | 'Most Downloaded' | 'Newest'
   period?: 'AllTime' | 'Year' | 'Month' | 'Week' | 'Day'
   baseModels?: string
   nsfw?: boolean
@@ -371,23 +426,86 @@ export interface HfSearchResult {
   nextCursor: string | null
 }
 
-export type DownloadStatus = 'queued' | 'downloading' | 'done' | 'error' | 'cancelled'
+export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'done' | 'error' | 'cancelled'
+
+// why a download failed; token ones link to the setting
+export type DownloadErrorCode =
+  | 'civitai_token'
+  | 'civitai_denied'
+  | 'hf_token'
+  | 'hf_gated'
+  | 'disk'
+  | 'network'
+  | 'not_found'
+  | 'incomplete'
+  | 'exists'
+  | 'failed'
 
 export interface Download {
   id: string
   name: string
-  kind: ModelKind
+  kind: ModelKind | 'asset'
   modelId: number
   versionId: number
   received: number
   total: number
+  // bytes per second, smoothed
   speed: number
+  // seconds left, null when unknown
+  eta: number | null
   status: DownloadStatus
   error: string | null
-  source?: 'civitai' | 'hf'
+  errorCode: DownloadErrorCode | null
+  source?: 'civitai' | 'hf' | 'url'
   // hugging face repo id and file path
   repo?: string
   file?: string
+  // the needed asset this file belongs to
+  assetId: string | null
+}
+
+export type AssetGroup = 'base' | 'encoder' | 'preview' | 'detector' | 'upscaler' | 'bgremove'
+// required: something is blocked without it; recommended: offered on first run; optional: library only
+export type AssetTier = 'required' | 'recommended' | 'optional'
+export type AssetStatus = 'installed' | 'missing' | 'downloading' | 'paused' | 'error'
+
+export interface Asset {
+  id: string
+  name: string
+  group: AssetGroup
+  kind: ModelKind | 'asset'
+  family: Family | null
+  // bytes, all files together
+  size: number
+  // source page (hugging face, civitai, github)
+  page: string
+  license: string
+  // downloaded along with it when missing
+  needs: string[]
+  tier: AssetTier
+  reason: string | null
+  status: AssetStatus
+  skipped: boolean
+  // local model id once installed (model kinds only)
+  modelId: string | null
+  // active / paused / failed download ids
+  downloads: string[]
+  // civitai file and no civitai token set
+  tokenMissing: boolean
+}
+
+export interface AssetReport {
+  items: Asset[]
+  // no checkpoint installed
+  firstRun: boolean
+  // free bytes on the download drive, null when unknown
+  free: number | null
+  root: string
+}
+
+export interface AssetDownloadResult {
+  downloads: Download[]
+  errors: { id: string; message: string; code: DownloadErrorCode | string }[]
 }
 
 export type TagCategory = 0 | 1 | 3 | 4 | 5
@@ -424,6 +542,19 @@ export interface PromptSegment {
 }
 
 export type PromptSection = 'quality' | 'subject' | 'artists' | 'prompt'
+
+// a whole generate setup; params without prompt text, positive/negative segments only when withPrompt
+export interface SavedConfig {
+  id: string
+  name: string
+  family: Family
+  params: Partial<GenParams>
+  withPrompt: boolean
+  positive: PromptSegment[] | null
+  negative: PromptSegment[] | null
+  createdAt: number
+  updatedAt: number
+}
 
 export interface SavedPrompt {
   id: string
@@ -468,6 +599,10 @@ export interface Settings {
   previewEvery: number
   keepModelsLoaded: boolean
   lowVram: boolean
+  // apple silicon only: layer streaming instead of per component offload, forced below 16 GB
+  sequentialOffload: boolean
+  // apple silicon only: anima dit runs on mlx instead of torch mps
+  appleMlx: boolean
   nvidiaOptimizations: boolean
   // background removal model: 'toonout' (birefnet anime) or 'isnet'
   bgModel: string
@@ -493,6 +628,10 @@ export interface EditorList {
 export interface NetInfo {
   lanEnabled: boolean
   urls: string[]
+  // torch device the server generates on, 'mps' is apple silicon
+  device: 'cuda' | 'mps' | 'cpu'
+  // server system ram in bytes
+  memory: number
 }
 
 export interface AuthStatus {
@@ -543,14 +682,27 @@ export interface Snapshot {
   downloads: Download[]
 }
 
+// sent once a second while a job runs; null when the platform can't tell
+export interface SysStats {
+  jobId: string
+  // gpu utilization in percent
+  gpu: number | null
+  // unified = apple silicon, the gpu shares system ram
+  vram: { used: number; total: number; unified: boolean } | null
+  ram: { used: number; total: number }
+}
+
 export type WsMessage =
   | ({ type: 'snapshot' } & Snapshot)
   | { type: 'queue'; queue: Job[]; paused: boolean }
   | ({ type: 'progress' } & Progress)
+  | ({ type: 'stats' } & SysStats)
   | { type: 'done'; job: Job }
-  | { type: 'error'; jobId: string; message: string }
+  // assets: needed asset ids the job was missing
+  | { type: 'error'; jobId: string; message: string; assets?: string[] }
   | { type: 'download'; download: Download }
   | { type: 'models_changed' }
+  | ({ type: 'assets' } & AssetReport)
   | ({ type: 'identify' } & IdentifyState)
   | { type: 'model_defaults'; defaults: Record<string, ModelDefaults> }
   | { type: 'settings'; settings: Settings }

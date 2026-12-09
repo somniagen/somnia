@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { assets } from '$features/assets/store.svelte'
   import { onMount, untrack, type Snippet } from 'svelte'
   import { api } from '$lib/api'
   import type { Detection, LocalModel } from '$lib/types'
@@ -872,6 +873,7 @@
       tool = 'detect'
       if (!out.length) toast.info('Nothing found', { description: 'Try a lower confidence or another detector.' })
     } catch (e) {
+      if (assets.handle(e)) return
       toast.error('Detection failed', { description: e instanceof Error ? e.message : String(e) })
     } finally {
       detecting = false

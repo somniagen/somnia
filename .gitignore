@@ -13,3 +13,4 @@ node_modules/
 /branding/png/*
 !/branding/png/somnia-banner-1600.png
 /scripts/
+.DS_Store

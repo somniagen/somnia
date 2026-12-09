@@ -167,12 +167,12 @@ class Session {
     if (p) p.loras = p.loras.filter((l: LoraRef) => l.id !== id)
   }
 
-  addBoilerplate(text: string, which: 'positive' | 'negative' = 'positive') {
+  addBoilerplate(text: string, which: 'positive' | 'negative' = 'positive', color?: string) {
     const segs = (which === 'positive' ? this.positive : this.negative)[this.family] ?? []
     if (segs.some((s) => s.text.trim() === text.trim())) return
     const next = [...segs]
     const firstFree = next.findIndex((s) => !s.locked)
-    next.splice(firstFree < 0 ? next.length : firstFree, 0, { text: text.trim(), locked: true })
+    next.splice(firstFree < 0 ? next.length : firstFree, 0, { text: text.trim(), locked: true, ...(color ? { color } : {}) })
     ;(which === 'positive' ? this.positive : this.negative)[this.family] = next
   }
 
@@ -187,14 +187,28 @@ class Session {
   applyParams(p: Partial<GenParams>) {
     if (p.family && p.family !== this.family && this.byFamily[p.family]) this.family = p.family
     // snapshot so gallery state proxies are neither cloned nor shared
-    const { prompt, negative, segments, stackId: _s, ...rest } = $state.snapshot(p) as Partial<GenParams>
-    this.update(rest)
+    const { prompt, negative, segments, stackId: _s, runtime: _r, ...rest } = $state.snapshot(p) as Partial<GenParams>
+    // the random source belongs to the image it came from
+    this.update({ rng: null, ensd: 0, ...rest })
     if (segments?.positive?.length) {
       this.positive[this.family] = segments.positive
       this.negative[this.family] = segments.negative ?? textToSegments(negative ?? '')
     } else if (prompt !== undefined) {
       this.positive[this.family] = textToSegments(prompt)
       if (negative !== undefined) this.negative[this.family] = textToSegments(negative)
+    }
+  }
+
+  // applyParams that returns an undo restoring the family, its params and both prompts
+  applyParamsWithUndo(p: Partial<GenParams>): () => void {
+    const fam = this.family
+    const before = $state.snapshot({ byFamily: this.byFamily, positive: this.positive, negative: this.negative })
+    this.applyParams(p)
+    return () => {
+      this.byFamily = before.byFamily as Partial<Record<Family, GenParams>>
+      this.positive = before.positive as Partial<Record<Family, PromptSegment[]>>
+      this.negative = before.negative as Partial<Record<Family, PromptSegment[]>>
+      this.family = fam
     }
   }
 

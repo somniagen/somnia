@@ -19,6 +19,11 @@ def state() -> dict:
 def create(body: dict = Body(...)) -> dict:
     if not isinstance(body.get("params"), dict):
         raise HTTPException(400, "params required")
+    if not body["params"].get("model"):
+        from .. import assets, models
+
+        if not models.list_models("checkpoint"):
+            raise assets.http_error(assets.Missing("no base model installed", assets.BASE))
     return {"ids": jobs.submit(body["params"], body.get("count", 1), repeat=bool(body.get("repeat")))}
 
 

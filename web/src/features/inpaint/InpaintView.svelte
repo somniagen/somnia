@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { assets } from '$features/assets/store.svelte'
   import OpenInEditor from '$features/editors/OpenInEditor.svelte'
   import ModelSelect from '$features/models/ModelSelect.svelte'
   import PromptEditor from '$features/prompt/PromptEditor.svelte'
@@ -71,6 +72,7 @@
       if (!maskId) return
       await studio.queue(maskId, region)
     } catch (e) {
+      if (assets.handle(e)) return
       toast.error('Could not queue', { description: e instanceof Error ? e.message : String(e) })
     } finally {
       busy = false
@@ -437,11 +439,19 @@
     box-shadow:
       0 0 0 100000px rgb(0 0 0 / 0.4),
       0 0 calc(18px * var(--s)) calc(2px * var(--s)) var(--accent-glow);
-    animation: breathe 1.4s ease-in-out infinite;
+  }
+  .area.busy::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    outline: calc(1.5px * var(--s)) solid var(--accent);
+    opacity: 0;
+    will-change: opacity;
+    animation: breathe 1.4s steps(84) infinite;
   }
   @keyframes breathe {
     50% {
-      outline-color: var(--accent);
+      opacity: 1;
     }
   }
   .strip {

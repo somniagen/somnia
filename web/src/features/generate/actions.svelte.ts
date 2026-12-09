@@ -1,3 +1,4 @@
+import { assets } from '$features/assets/store.svelte'
 import { api } from '$lib/api'
 import { studio } from '$features/inpaint/studio.svelte'
 import { live } from '$lib/live.svelte'
@@ -27,9 +28,11 @@ export function newInit(imageId: string, patch: Partial<InitImage> = {}): InitIm
 export function reuse(item: GalleryItem) {
   if (!item.params) return toast.info('No params stored in this image')
   const { init: _init, stackId: _s, ...rest } = item.params
-  session.applyParams({ ...rest, seed: item.seed })
+  // images saved before a field existed ran with it off
+  const off = { stepCache: 0, cfgCache: 0, guidanceInterval: false, freeu: false, apg: false, layerSkip: false, vae2x: false, detail: { enabled: false, amount: 0.1 }, nag: { enabled: false, scale: 2 }, variation: { ...(session.params?.variation ?? { seed: -1, strength: 0.1 }), enabled: false } }
+  const undo = session.applyParamsWithUndo({ ...off, ...rest, seed: item.seed })
   go('#/')
-  toast.success('Params restored')
+  toast.success('Params restored', { action: { label: 'Undo', run: undo } })
 }
 
 async function guard(fn: () => Promise<void>) {
@@ -109,7 +112,8 @@ export async function addFile(file: File) {
           label: 'Reuse params',
           run: () => {
             const { init: _i, ...rest } = params
-            session.applyParams(rest)
+            const undo = session.applyParamsWithUndo(rest)
+            toast.success('Params restored', { action: { label: 'Undo', run: undo } })
           },
         },
         duration: 10000,
@@ -128,6 +132,7 @@ export async function removeBackground(item: GalleryItem): Promise<GalleryItem |
   try {
     return await api.removeBg(item.id)
   } catch (e) {
+    if (assets.handle(e)) return null
     toast.error('Background removal failed', { description: e instanceof Error ? e.message : String(e) })
     return null
   }

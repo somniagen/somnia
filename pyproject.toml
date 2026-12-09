@@ -16,6 +16,8 @@ dependencies = [
   # 1.27+ is built for cuda 13, torch here is cu128. macs get the coreml build
   "onnxruntime-gpu<1.27; sys_platform != 'darwin'",
   "onnxruntime; sys_platform == 'darwin'",
+  # apple silicon runs the anima dit on mlx
+  "mlx>=0.29; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "numpy",
   "pillow",
   "fastapi",
@@ -25,6 +27,7 @@ dependencies = [
   "sentencepiece",
   "protobuf",
   "pywebpush",
+  "psutil>=7.2.2",
 ]
 
 [tool.uv]

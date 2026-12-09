@@ -1,4 +1,5 @@
-import type { Download, GalleryItem, Job, Progress, Settings, WsMessage } from './types'
+import type { Download, GalleryItem, Job, Progress, Settings, SysStats, WsMessage } from './types'
+import { api } from './api'
 import { auth } from './auth.svelte'
 
 type Listener = (msg: WsMessage) => void
@@ -10,6 +11,7 @@ class Live {
   queue = $state<Job[]>([])
   paused = $state(false)
   current = $state<Progress | null>(null)
+  stats = $state<SysStats | null>(null)
   preview = $state<string | null>(null)
   recent = $state<GalleryItem[]>([])
   downloads = $state<Record<string, Download>>({})
@@ -79,11 +81,16 @@ class Live {
         this.preview = msg.current?.preview ?? null
         this.recent = sortRecent(msg.recent)
         this.downloads = Object.fromEntries(msg.downloads.map((d) => [d.id, d]))
+        // later changes arrive as settings messages, the snapshot does not carry them
+        api
+          .settings()
+          .then((st) => (this.settings = st))
+          .catch(() => {})
         break
       case 'queue':
         this.queue = msg.queue
         this.paused = msg.paused
-        if (!msg.queue.some((j) => j.status === 'running')) this.current = null
+        if (!msg.queue.some((j) => j.status === 'running')) this.current = this.stats = null
         break
       case 'progress': {
         const { type, ...p } = msg
@@ -91,6 +98,11 @@ class Live {
         if (this.current?.jobId !== p.jobId) this.preview = p.preview ?? null
         else if (p.preview) this.preview = p.preview
         this.current = { ...p, preview: this.preview }
+        break
+      }
+      case 'stats': {
+        const { type, ...s } = msg
+        this.stats = s
         break
       }
       case 'done':

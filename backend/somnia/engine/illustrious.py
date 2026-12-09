@@ -1,68 +1,24 @@
 from __future__ import annotations
 
-import functools
-import inspect
 import logging
 import math
 import re
 import threading
 from dataclasses import dataclass, field
 
+import numpy as np
 import torch
 from PIL import Image
 
-from ..config import settings
-from ..presets import ILLUSTRIOUS_SAMPLERS as SAMPLERS
-from ..presets import ILLUSTRIOUS_SCHEDULERS as SCHEDULERS
-from . import device, mem, previews
+from . import device, guidance, ksampling, mem, previews
 from .base import Engine, RunContext, SampleRequest
-from .noise import slerp
-from .stepcache import StepCache, attach_unet
+from .ksampling import SAMPLERS, SCHEDULERS
+from .noise import A1111Noise, slerp
+from .stepcache import GuidanceCache, StepCache, attach_unet
 
 HF_CACHE = str(previews.HF_CACHE)
 log = logging.getLogger(__name__)
 
-
-
-def _sampler_cls(name: str):
-    import diffusers as d
-
-    table = {
-        "euler": (d.EulerDiscreteScheduler, {}),
-        "euler_a": (d.EulerAncestralDiscreteScheduler, {}),
-        "heun": (d.HeunDiscreteScheduler, {}),
-        "dpmpp_2m": (d.DPMSolverMultistepScheduler, {"algorithm_type": "dpmsolver++", "solver_order": 2}),
-        "dpmpp_2m_sde": (d.DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 2}),
-        "dpmpp_3m_sde": (d.DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
-        "dpmpp_sde": (d.DPMSolverSDEScheduler, {}),
-        "uni_pc": (d.UniPCMultistepScheduler, {}),
-        "ddim": (d.DDIMScheduler, {}),
-        "lcm": (d.LCMScheduler, {}),
-    }
-    return table.get(name, table["euler_a"])
-
-
-_SCHED_KW = {
-    "normal": {"timestep_spacing": "linspace"},
-    "simple": {"timestep_spacing": "trailing"},
-    "sgm_uniform": {"timestep_spacing": "trailing"},
-    "karras": {"use_karras_sigmas": True},
-    "exponential": {"use_exponential_sigmas": True},
-    "beta": {"use_beta_sigmas": True},
-}
-
-
-def make_scheduler(base_config, sampler: str, scheduler: str):
-    cls, kw = _sampler_cls(sampler)
-    kw = dict(kw)
-    accepted = set(inspect.signature(cls.__init__).parameters)
-    extra = {k: v for k, v in _SCHED_KW.get(scheduler, {}).items() if k in accepted}
-    if not extra and scheduler not in ("normal",):
-        extra = {k: v for k, v in _SCHED_KW["normal"].items() if k in accepted}
-    kw.update(extra)
-    if "timestep_spacing" in accepted and "timestep_spacing" not in kw:
-        kw["timestep_spacing"] = "linspace"
-    return cls.from_config(base_config, **kw)
 
 
 _re_attention = re.compile(r"\\\(|\\\)|\\\[|\\]|\\\\|\\|\(|\[|:\s*([+-]?[.\d]+)\s*\)|\)|]|[^\\()\[\]:]+|:")
@@ -161,10 +117,17 @@ _fix_vae = None
 def _fp16_vae():
     global _fix_vae
     if _fix_vae is None:
+        from .. import assets
+
+        p = assets.local_path("sdxl_vae_fix")
+        # offered as an asset, upcast decode until it is downloaded
+        if p is None:
+            return None
         try:
             from diffusers import AutoencoderKL
 
-            _fix_vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=device.half(), cache_dir=HF_CACHE)
+            src = str(p) if p.is_dir() else "madebyollin/sdxl-vae-fp16-fix"
+            _fix_vae = AutoencoderKL.from_pretrained(src, torch_dtype=device.half(), cache_dir=HF_CACHE, local_files_only=True)
             _fix_vae.register_to_config(force_upcast=False)
         except Exception:
             _fix_vae = False
@@ -192,7 +155,9 @@ def _tile_count(vae, lat: torch.Tensor) -> int:
 @torch.no_grad()
 def decode_latents(vae, latents: torch.Tensor, progress=None) -> list[Image.Image]:
     h, w = latents.shape[-2] * 8, latents.shape[-1] * 8
-    big = w * h > 800 * 800
+    # untiled is ~35% faster, past ~1.3 mp its mid block attention starts swapping on unified memory
+    roomy = (device.unified() and device.system_memory() >= 24 * 2**30) or (device.is_cuda() and not mem.tight())
+    big = w * h > (1160 * 1160 if roomy else 800 * 800)
     out: list[Image.Image] = []
     n = latents.shape[0]
     state = {"k": 0, "total": 1}
@@ -202,10 +167,12 @@ def decode_latents(vae, latents: torch.Tensor, progress=None) -> list[Image.Imag
         if progress:
             progress(min(state["k"], state["total"]), state["total"])
 
+    # an offloaded vae sits on the cpu (or meta when sequential) until its hooks move it, inputs go to the execution device
+    dev = device.get() if hasattr(vae, "_hf_hook") or vae.device.type == "meta" else vae.device
     handle = vae.decoder.register_forward_hook(hook)
     try:
         for i in range(n):
-            lat = latents[i : i + 1].to(vae.device) / vae.config.scaling_factor
+            lat = latents[i : i + 1].to(dev) / vae.config.scaling_factor
             x = None
             for attempt in range(2):
                 try:
@@ -241,26 +208,12 @@ def decode_latents(vae, latents: torch.Tensor, progress=None) -> list[Image.Imag
     return out
 
 
-def _x0(sched, out: torch.Tensor, t, x: torch.Tensor) -> torch.Tensor | None:
-    pred = getattr(sched.config, "prediction_type", "epsilon")
-    name = type(sched).__name__
-    if getattr(sched, "step_index", 0) is None and hasattr(sched, "_init_step_index"):
-        sched._init_step_index(t)
-    if name in ("DPMSolverMultistepScheduler", "UniPCMultistepScheduler"):
-        return sched.convert_model_output(out, sample=x)
-    sigmas = getattr(sched, "sigmas", None)
-    if sigmas is not None and getattr(sched, "step_index", None) is not None:
-        sg = sigmas[min(sched.step_index, len(sigmas) - 1)].to(x.device, torch.float32)
-        if pred == "v_prediction":
-            return out * (-sg / (sg**2 + 1) ** 0.5) + x / (sg**2 + 1)
-        return x - sg * out
-    ac = getattr(sched, "alphas_cumprod", None)
-    if ac is None:
-        return None
-    a = ac[int(t)].to(x.device, torch.float32)
-    if pred == "v_prediction":
-        return a.sqrt() * x - (1 - a).sqrt() * out
-    return (x - (1 - a).sqrt() * out) / a.sqrt()
+def _offload(pipe, mode: str) -> None:
+    dev = device.get()
+    if mode == "sequential":
+        pipe.enable_sequential_cpu_offload(device=dev)
+    else:
+        pipe.enable_model_cpu_offload(device=dev)
 
 
 @dataclass
@@ -270,11 +223,15 @@ class _Loaded:
     base_vae: object
     vae_id: str | None = None
     loras: dict[str, str] = field(default_factory=dict)
-    offload: bool = False
-    low: bool = False
+    weights: dict[str, float] = field(default_factory=dict)
+    # lora id -> weight merged into the unet weights (unfused lora layers cost ~25% per step)
+    fused: dict[str, float] = field(default_factory=dict)
+    path: str = ""
+    offload: str = ""
     te: list = field(default_factory=list)
     # lowercase embedding name -> space separated tokens ("" when it failed to load)
     embeds: dict[str, str] = field(default_factory=dict)
+    packed_attention: bool = False
 
 
 class IllustriousEngine(Engine):
@@ -308,7 +265,7 @@ class IllustriousEngine(Engine):
             pass
         ld.te.clear()
         ld.pipe = ld.base_vae = None
-        mem.flush()
+        mem.flush(release=True)
 
     def unload(self) -> None:
         with self._lock:
@@ -324,10 +281,11 @@ class IllustriousEngine(Engine):
 
     def _load(self, model_id: str, ctx: RunContext) -> _Loaded:
         from diffusers import StableDiffusionXLPipeline
+        from diffusers.models.attention_processor import AttnProcessor2_0
 
-        s = settings()
+        mode = mem.offload_mode()
         cur = self._cur
-        if cur and cur.id == model_id and cur.low == bool(s.lowVram):
+        if cur and cur.id == model_id and cur.offload == mode:
             return cur
         ctx.progress("load", 0, 1, None)
         self._free(cur)
@@ -342,26 +300,48 @@ class IllustriousEngine(Engine):
         fix = _fp16_vae()
         if fix is not None:
             pipe.vae = fix
-        ld = _Loaded(id=model_id, pipe=pipe, base_vae=pipe.vae, low=bool(s.lowVram))
-        dev = device.get()
-        if s.lowVram and device.is_cuda():
-            pipe.enable_model_cpu_offload()
-            ld.offload = True
+        pipe.unet.set_attn_processor(AttnProcessor2_0())
+        pipe.vae.set_attn_processor(AttnProcessor2_0())
+        pipe.vae.enable_slicing()
+        ld = _Loaded(id=model_id, pipe=pipe, base_vae=pipe.vae, offload=mode, path=str(path))
+        if mode:
+            _offload(pipe, mode)
         elif device.gpu():
-            if s.lowVram:
-                # unified memory has nothing to offload to, slicing caps the attention peak instead
-                pipe.enable_attention_slicing()
-            pipe.unet.to(dev)
-            pipe.vae.to(dev)
+            mem.to_gpu(pipe.unet, pipe.vae)
             ld.te = [mem.Parked(pipe.text_encoder), mem.Parked(pipe.text_encoder_2)]
             if not mem.tight():
-                pipe.text_encoder.to(dev)
-                pipe.text_encoder_2.to(dev)
+                mem.to_gpu(pipe.text_encoder, pipe.text_encoder_2)
                 ld.te = []
         mem.flush()
         self._cur = ld
         ctx.progress("load", 1, 1, None)
         return ld
+
+    def _self_attention(self, ld: _Loaded, packed: bool) -> None:
+        if ld.packed_attention == packed:
+            return
+        from diffusers.models.attention_processor import AttnProcessor2_0, FusedAttnProcessor2_0
+
+        # mark the transition first so partially packed layers can be restored on failure
+        ld.packed_attention = packed
+        try:
+            for name, attn in ld.pipe.unet.named_modules():
+                if not name.endswith(".attn1") or attn.is_cross_attention:
+                    continue
+                if packed:
+                    attn.fuse_projections()
+                    # keep individual names as views so pag and adapter loading see the same weights
+                    for proj, weight in zip((attn.to_q, attn.to_k, attn.to_v), attn.to_qkv.weight.chunk(3)):
+                        proj.weight.data = weight.detach()
+                    attn.set_processor(FusedAttnProcessor2_0())
+                elif hasattr(attn, "to_qkv"):
+                    attn.set_processor(AttnProcessor2_0())
+                    del attn.to_qkv
+                    attn.fused_projections = False
+        except Exception:
+            if packed:
+                self._self_attention(ld, False)
+            raise
 
     def _set_vae(self, ld: _Loaded, vae_id: str | None, ctx: RunContext) -> None:
         if vae_id == ld.vae_id:
@@ -372,20 +352,51 @@ class IllustriousEngine(Engine):
             self._vaes.clear()
         else:
             from diffusers import AutoencoderKL
+            from diffusers.models.attention_processor import AttnProcessor2_0
 
             v = self._vaes.get(vae_id)
             if v is None:
                 self._vaes.clear()
                 mem.flush()
                 v = AutoencoderKL.from_single_file(str(ctx.resolve(vae_id)), torch_dtype=device.half(), cache_dir=HF_CACHE)
+                v.set_attn_processor(AttnProcessor2_0())
+                v.enable_slicing()
                 self._vaes = {vae_id: v}
             pipe.vae = v
-        dev = "cpu" if ld.offload else device.get()
-        pipe.vae.to(dev)
-        if vae_id and ld.base_vae is not pipe.vae:
+        if ld.offload:
+            # offload hooks belong to the components they were set up with
+            pipe.remove_all_hooks()
             ld.base_vae.to("cpu")
+            _offload(pipe, ld.offload)
+        else:
+            pipe.vae.to(device.get())
+            if vae_id and ld.base_vae is not pipe.vae:
+                ld.base_vae.to("cpu")
         ld.vae_id = vae_id
         mem.flush()
+
+    @torch.no_grad()
+    def _unfuse(self, ld: _Loaded) -> None:
+        if not ld.fused:
+            return
+        from diffusers.loaders.single_file_utils import convert_ldm_unet_checkpoint, load_single_file_checkpoint
+        from peft.tuners.tuners_utils import BaseTunerLayer
+
+        unet = ld.pipe.unet
+        ld.pipe.unfuse_lora(components=["unet"])
+        # unfusing subtracts the delta again in half precision, the exact weights come back from the (mmapped) checkpoint
+        orig = convert_ldm_unet_checkpoint(load_single_file_checkpoint(ld.path, cache_dir=HF_CACHE), dict(unet.config))
+        for n, m in unet.named_modules():
+            if isinstance(m, BaseTunerLayer):
+                w = m.get_base_layer().weight
+                o = orig.get(n + ".weight")
+                if o is None or o.shape != w.shape:
+                    log.warning("no original weight for %s, kept the unfused one", n)
+                    continue
+                w.data.copy_(o.to(w.device, w.dtype), non_blocking=True)
+        device.synchronize()
+        del orig
+        ld.fused = {}
 
     def _set_loras(self, ld: _Loaded, loras: list[tuple[str, float]], ctx: RunContext) -> None:
         pipe = ld.pipe
@@ -393,6 +404,10 @@ class IllustriousEngine(Engine):
         for lid, w in loras:
             if lid and w != 0:
                 want[lid] = want.get(lid, 0.0) + float(w)
+        if want and want == ld.fused:
+            return
+        self._unfuse(ld)
+        ld.weights = want
         if not want:
             if ld.loras:
                 pipe.unload_lora_weights()
@@ -408,6 +423,10 @@ class IllustriousEngine(Engine):
                 pipe.load_lora_weights(str(ctx.resolve(lid)), adapter_name=name)
                 ld.loras[lid] = name
         pipe.set_adapters([ld.loras[l] for l in want], adapter_weights=[want[l] for l in want])
+        # sequential offload keeps the weights in its hooks, so they stay unfused there
+        if ld.offload != "sequential":
+            pipe.fuse_lora(components=["unet"], adapter_names=[ld.loras[l] for l in want])
+            ld.fused = dict(want)
         if drop:
             mem.flush()
 
@@ -481,30 +500,33 @@ class IllustriousEngine(Engine):
         tok = pipe.tokenizer
         dev = device.get()
         embs = []
-        pooled = None
-        for ci, (t, w) in enumerate(chunks):
-            pad_n = 75 - len(t)
-            weights = torch.tensor([1.0] + w + [1.0] * (pad_n + 1), device=dev)
+        pooled = []
+        for start in range(0, len(chunks), 8):
+            batch = chunks[start : start + 8]
             hs = []
             for enc, tk in ((pipe.text_encoder, pipe.tokenizer), (pipe.text_encoder_2, pipe.tokenizer_2)):
                 pad = tk.pad_token_id if tk.pad_token_id is not None else tk.eos_token_id
-                ids = [tok.bos_token_id] + t + [tok.eos_token_id] + [pad] * pad_n
-                out = enc(torch.tensor([ids], device=dev), output_hidden_states=True)
+                ids = [[tok.bos_token_id] + t + [tok.eos_token_id] + [pad] * (75 - len(t)) for t, _ in batch]
+                out = enc(torch.tensor(ids, device=dev), output_hidden_states=True)
                 hs.append(out.hidden_states[-layer])
-                if enc is pipe.text_encoder_2 and ci == 0:
-                    pooled = out[0]
+                if enc is pipe.text_encoder_2:
+                    pooled.append(out[0])
                 del out
             z = torch.cat(hs, dim=-1)
-            if not torch.all(weights == 1):
-                orig = z.float().mean()
-                z = z * weights.reshape(1, -1, 1).to(z.dtype)
-                z = z * (orig / z.float().mean()).to(z.dtype)
+            weighted = [any(x != 1.0 for x in w) for _, w in batch]
+            if any(weighted):
+                weights = torch.tensor([[1.0] + w + [1.0] * (76 - len(t)) for t, w in batch], device=dev)
+                orig = z.float().mean((1, 2), keepdim=True)
+                z = z * weights[..., None].to(z.dtype)
+                active = torch.tensor(weighted, device=dev)[:, None, None]
+                scale = torch.where(active, orig / z.float().mean((1, 2), keepdim=True), 1.0)
+                z = z * scale.to(z.dtype)
             embs.append(z)
-        return embs, pooled
+        return torch.cat(embs), torch.cat(pooled)
 
-    def encode(self, ld: _Loaded, prompt: str, negative: str, clip_skip: int):
+    def encode(self, ld: _Loaded, prompt: str, negative: str, clip_skip: int, guided: bool = True):
         layer = max(2, int(clip_skip or 2))
-        key = (prompt, negative, layer, tuple(sorted(ld.loras.items())), tuple(sorted(ld.embeds.items())))
+        key = (prompt, negative, layer, guided, tuple(sorted(ld.weights.items())), tuple(sorted(ld.embeds.items())))
         hit = self._cond.get(key)
         if hit is not None:
             return hit
@@ -517,34 +539,17 @@ class IllustriousEngine(Engine):
             n = max(len(pc), len(nc))
             pc += [([], [])] * (n - len(pc))
             nc += [([], [])] * (n - len(nc))
-            pe, pp = self._encode_chunks(pipe, pc, layer)
-            ne, npool = self._encode_chunks(pipe, nc, layer)
+            embs, pooled = self._encode_chunks(pipe, pc + nc if guided else pc, layer)
         finally:
             for p in ld.te:
                 p.park()
-        res = (torch.cat(pe, dim=1), pp, torch.cat(ne, dim=1), npool)
+        pe, pp = embs[:n].flatten(0, 1)[None], pooled[:1]
+        ne, npool = (embs[n:].flatten(0, 1)[None], pooled[n : n + 1]) if guided else (None, None)
+        res = (pe, pp, ne, npool)
         if len(self._cond) >= 8:
             self._cond.pop(next(iter(self._cond)))
         self._cond[key] = res
         return res
-
-    def _pipe_for(self, base, kind: str, pag: bool):
-        import diffusers as d
-
-        cls = {
-            ("txt", False): d.StableDiffusionXLPipeline,
-            ("img", False): d.StableDiffusionXLImg2ImgPipeline,
-            ("inp", False): d.StableDiffusionXLInpaintPipeline,
-            ("txt", True): d.StableDiffusionXLPAGPipeline,
-            ("img", True): d.StableDiffusionXLPAGImg2ImgPipeline,
-            ("inp", True): d.StableDiffusionXLPAGInpaintPipeline,
-        }[(kind, pag)]
-        if cls is type(base):
-            return base
-        kw = {"pag_applied_layers": ["mid"]} if pag else {}
-        p = cls.from_pipe(base, torch_dtype=device.half(), **kw)
-        p.set_progress_bar_config(disable=True)
-        return p
 
     def _variation_noise(self, base, req: SampleRequest, gens, n: int, w: int, h: int) -> torch.Tensor:
         from diffusers.utils.torch_utils import randn_tensor
@@ -560,131 +565,210 @@ class IllustriousEngine(Engine):
         with self._lock:
             return self._sample(req, ctx)
 
+    @torch.no_grad()
+    def _encode_images(self, base, imgs: list[Image.Image], w: int, h: int) -> torch.Tensor:
+        vae = base.vae
+        dev = device.get() if hasattr(vae, "_hf_hook") or vae.device.type == "meta" else vae.device
+        # the stock sdxl vae overflows in fp16, the fp16 fix one doesn't
+        upcast = vae.dtype == torch.float16 and getattr(vae.config, "force_upcast", False)
+        if upcast:
+            vae.to(torch.float32)
+        if w * h > 1100 * 1100:
+            vae.enable_tiling()
+        out = []
+        try:
+            for im in imgs:
+                im = im.convert("RGB")
+                if im.size != (w, h):
+                    im = im.resize((w, h), Image.LANCZOS)
+                x = torch.from_numpy(np.asarray(im).copy()).permute(2, 0, 1).float()[None] / 127.5 - 1
+                out.append(vae.encode(x.to(dev, vae.dtype)).latent_dist.mode().float())
+        finally:
+            vae.disable_tiling()
+            if upcast:
+                vae.to(torch.float16)
+        return torch.cat(out) * vae.config.scaling_factor
+
     def _sample(self, req: SampleRequest, ctx: RunContext) -> list[Image.Image]:
         ld = self._load(req.model, ctx)
         self._set_vae(ld, req.vae, ctx)
+        if req.loras:
+            self._self_attention(ld, False)
         self._set_loras(ld, req.loras, ctx)
+        self._self_attention(ld, device.is_mps() and not ld.offload and not ld.loras)
         base = ld.pipe
+        cfg = float(req.cfg)
+        cfgpp = req.sampler.endswith("_cfg_pp")
+        guided = abs(cfg - 1.0) > 1e-4 or cfgpp
         ctx.check()
         ctx.progress("encode", 0, 1, None)
         sub, bare = self._embeddings(ld, [req.prompt, req.negative], ctx)
         prompt = expand_embeddings(req.prompt, sub, bare)
         negative = expand_embeddings(req.negative, sub, bare)
-        pe, pp, ne, npool = self.encode(ld, prompt, negative, req.clip_skip)
+        pe, pp, ne, npool = self.encode(ld, prompt, negative, req.clip_skip, guided)
         self.last_latents = None
 
         init = req.init_images
         lat_in = req.init_latents
         if lat_in is not None:
             n = lat_in.shape[0]
-            kind = "img"
             h, w = lat_in.shape[-2] * 8, lat_in.shape[-1] * 8
         else:
             n = len(init) if init and len(init) > 1 else max(1, req.batch_size)
             if init and len(init) == 1 and n > 1:
                 init = init * n
-            kind = "txt" if not init else ("inp" if req.mask is not None else "img")
             w = init[0].width if init else req.width
             h = init[0].height if init else req.height
             w, h = w // 8 * 8, h // 8 * 8
-        pag = req.pag_scale > 0
-        pipe = self._pipe_for(base, kind, pag)
-        sched = make_scheduler(base.scheduler.config, req.sampler, req.scheduler)
-        if hasattr(sched, "noise_sampler_seed"):
-            # dpmpp_sde draws its brownian noise from this, not from the generators
-            sched.noise_sampler_seed = int(req.seed)
-        pipe.scheduler = sched
 
-        if init and lat_in is None:
-            init = [im.convert("RGB").resize((w, h), Image.LANCZOS) if im.size != (w, h) else im.convert("RGB") for im in init]
-        if w * h > 1100 * 1100:
-            base.vae.enable_tiling()
-        else:
-            base.vae.disable_tiling()
-
+        unet = base.unet
+        dt = unet.dtype
+        dev = device.get()
+        pred = getattr(base.scheduler.config, "prediction_type", "epsilon")
+        sched = ksampling.Schedule(ksampling.sigma_table(base.scheduler.alphas_cumprod))
         gens = [torch.Generator("cpu").manual_seed(int(req.seed) + i) for i in range(n)]
-        denoise = min(1.0, max(0.01, float(req.denoise)))
-        steps = int(req.steps)
-        if kind != "txt" and denoise < 1.0:
-            steps = max(1, math.ceil(steps / denoise))
-        every = max(1, int(ctx.preview_every or 1)) if ctx.preview_every else 0
+        a1111 = None
+        if req.rng in ("gpu", "cpu"):
+            a1111 = A1111Noise((4, h // 8, w // 8), [int(req.seed) + i for i in range(n)], req.rng, req.ensd)
+            noise = a1111.first()
+            if req.variation_seed is not None and req.phase == "sample" and lat_in is None and not init:
+                var = A1111Noise((4, h // 8, w // 8), [int(req.variation_seed) + i for i in range(n)], req.rng).first()
+                noise = slerp(noise, var, float(req.variation_strength))
+        elif req.variation_seed is not None and req.phase == "sample" and lat_in is None and not init:
+            noise = self._variation_noise(base, req, gens, n, w, h)
+        else:
+            from diffusers.utils.torch_utils import randn_tensor
+
+            noise = randn_tensor((n, 4, h // 8, w // 8), generator=gens, device=torch.device("cpu"), dtype=dt)
+        noise = noise.float().to(dev)
+
+        orig = mask = None
+        denoise = 1.0
+        if lat_in is not None:
+            orig = lat_in.to(dev, torch.float32)
+            denoise = float(req.denoise)
+        elif init:
+            ctx.progress("encode", 0, 1, None)
+            orig = self._encode_images(base, init, w, h).to(dev)
+            denoise = float(req.denoise)
+            if req.mask is not None:
+                m = torch.from_numpy(np.asarray(req.mask.convert("L").resize((w, h), Image.BILINEAR)).copy()).float() / 255.0
+                mask = torch.nn.functional.interpolate(m[None, None], size=(h // 8, w // 8), mode="bilinear").to(dev)
+        sigmas = ksampling.sigmas_for(sched, req.scheduler, int(req.steps), min(1.0, max(0.01, denoise)))
+        total = len(sigmas) - 1
+        s0 = float(sigmas[0])
+        if orig is not None and denoise < 0.9999:
+            x = orig + noise * s0
+        else:
+            # a1111 scales txt2img noise by sigma alone (no sgm noise multiplier)
+            x = noise * (s0 if a1111 else (1 + s0**2) ** 0.5)
+            if orig is None and mask is not None:
+                orig = torch.zeros_like(noise)
+
+        pag = float(req.pag_scale or 0.0)
+        time_ids = torch.tensor([[h, w, 0, 0, h, w]], dtype=dt, device=dev)
         phase = req.phase
-        held: dict = {"x0": None}
-        if every:
-            orig_step = sched.step
-
-            # wraps keeps step's signature visible: diffusers only passes the seeded generator
-            # to schedulers whose step() declares it, so a bare wrapper made ancestral and sde samplers random
-            @functools.wraps(orig_step)
-            def step(model_output, timestep, sample, *a, **k):
-                try:
-                    held["x0"] = _x0(sched, model_output, timestep, sample)
-                except Exception:
-                    held["x0"] = None
-                return orig_step(model_output, timestep, sample, *a, **k)
-
-            sched.step = step
-
+        lie = guidance.detail_schedule(total, float(req.detail)) if req.detail else None
         # the unet's shallow blocks track the noisy latent, not the prediction, so sdxl caches on a fixed rhythm
-        cache = StepCache(None, max_skip=int(req.step_cache)) if req.step_cache >= 1 else None
+        cache = StepCache(None, max_skip=min(2, int(req.step_cache))) if req.step_cache >= 1 else None
+        gcache = GuidanceCache(int(req.cfg_cache)) if req.cfg_cache >= 1 and guided and not cfgpp else None
+        pag_state = {"ptb": 0}
+        conditions = {}
+        context_ids = set()
+        inv_mask = 1 - mask if mask is not None else None
 
-        def cb(p, i, t, kw):
+        def unet_d(xc: torch.Tensor, s: float, kinds: list[str]) -> torch.Tensor:
+            k = len(kinds)
+            key = tuple(kinds)
+            if key not in conditions:
+                enc = torch.cat([(ne if c == "u" else pe).expand(n, -1, -1) for c in kinds]).to(dev, dt)
+                te = torch.cat([(npool if c == "u" else pp).expand(n, -1) for c in kinds]).to(dev, dt)
+                conditions[key] = enc, {"text_embeds": te, "time_ids": time_ids.expand(n * k, -1)}
+                context_ids.add(id(enc))
+            enc, added = conditions[key]
+            scaled = (xc / (s**2 + 1) ** 0.5).to(dt)
+            xin = scaled if k == 1 else scaled.repeat(k, 1, 1, 1)
+            pag_state["ptb"] = n if "p" in kinds else 0
+            t = torch.full((n * k,), sched.t(s), device=dev, dtype=torch.float32)
+            out = unet(
+                xin, t, encoder_hidden_states=enc,
+                added_cond_kwargs=added, return_dict=False,
+            )[0].float()
+            out = out.unflatten(0, (k, n))
+            if pred == "v_prediction":
+                return (xc / (s**2 + 1) - out * s / (s**2 + 1) ** 0.5).flatten(0, 1)
+            return (xc - out * s).flatten(0, 1)
+
+        def model(xc: torch.Tensor, sigma: float, i: int) -> torch.Tensor:
             ctx.check()
-            total = getattr(p, "_num_timesteps", None) or req.steps
             if cache is not None:
-                cache.window(i + 1, total)
+                cache.window(i, total)
+            reuse = False
+            if gcache is not None:
+                gcache.window(i, total)
+                reuse = gcache.reuse
+            if mask is not None:
+                xc = xc * mask + (orig + noise * sigma) * inv_mask
+            s = sigma * (1 - float(lie[min(i, total - 1)])) if lie is not None else sigma
+            # guidance interval (kynkaanniemi et al. 2024, sdxl): cfg only for sigma in (0.28, 5.42]
+            off = req.guidance_interval and not cfgpp and not (0.28 < sigma <= 5.42)
+            kinds = ["c"] + (["u"] if guided and not off and not reuse else []) + (["p"] if pag else [])
+            # A guidance-layout change forces a cache refresh through the probe's shape check.
+            d = unet_d(xc, s, kinds)
+            dc = d[:n]
+            du = None
+            if "u" in kinds:
+                du = d[n : 2 * n]
+                if gcache is not None:
+                    gcache.delta = dc - du
+            elif reuse and not off:
+                du = dc - gcache.delta
+            if du is not None:
+                out = guidance.apg(dc, du, cfg) if req.apg else du + (dc - du) * cfg
+                if req.cfg_rescale:
+                    out = guidance.rescale(out, dc, xc, s, float(req.cfg_rescale))
+            else:
+                out = dc
+            model.uncond = du if du is not None else dc
+            if pag:
+                out = out + (dc - d[-n:]) * pag
+            if mask is not None:
+                out = out * mask + orig * inv_mask
             prev = None
-            if every and (i + 1) % every == 0 and i + 1 < total:
+            if ctx.should_preview(i + 1, total):
                 try:
-                    x0 = held["x0"]
-                    prev = previews.sdxl_preview(x0 if x0 is not None else kw["latents"])
+                    prev = previews.sdxl_preview(out)
                 except Exception:
                     prev = None
-            held["x0"] = None
             ctx.progress(phase, i + 1, total, prev)
-            return {}
+            return out
 
-        kw = dict(
-            prompt_embeds=pe.repeat(n, 1, 1),
-            negative_prompt_embeds=ne.repeat(n, 1, 1),
-            pooled_prompt_embeds=pp.repeat(n, 1),
-            negative_pooled_prompt_embeds=npool.repeat(n, 1),
-            num_inference_steps=steps,
-            guidance_scale=float(req.cfg),
-            guidance_rescale=float(req.cfg_rescale or 0.0),
-            generator=gens,
-            num_images_per_prompt=1,
-            callback_on_step_end=cb,
-            callback_on_step_end_tensor_inputs=["latents"],
-            output_type="latent",
-        )
-        if pag:
-            kw["pag_scale"] = float(req.pag_scale)
-        if kind == "txt":
-            kw.update(width=w, height=h)
-            if req.variation_seed is not None and phase == "sample":
-                kw["latents"] = self._variation_noise(base, req, gens, n, w, h)
-        elif kind == "img":
-            img = lat_in.to(device.get(), base.unet.dtype) if lat_in is not None else init
-            kw.update(image=img, strength=denoise)
-        else:
-            mask = req.mask.convert("L").resize((w, h), Image.LANCZOS)
-            kw.update(image=init, mask_image=mask, strength=denoise, width=w, height=h)
-
-        saved = base.unet.attn_processors if pag else None
-        detach = attach_unet(base.unet, cache) if cache is not None else None
+        saved = _set_pag(unet, pag_state) if pag else None
+        detach = attach_unet(unet, cache) if cache is not None else None
+        detach_kv = _cache_prompt_projections(unet, context_ids) if device.gpu() and not ld.offload and total > 1 else None
+        if req.freeu:
+            # freeu v2 values for sdxl
+            unet.enable_freeu(s1=0.9, s2=0.2, b1=1.3, b2=1.4)
         try:
-            lat = pipe(**kw).images
+            lat = ksampling.sample(
+                req.sampler, model, x, sigmas, int(req.seed), (lambda: a1111.next().to(x.device)) if a1111 else None
+            )
         finally:
+            if req.freeu:
+                unet.disable_freeu()
             if detach is not None:
                 detach()
                 log.info("step cache reused %d steps", cache.hits)
+            if detach_kv is not None:
+                detach_kv()
+            if gcache is not None:
+                log.info("guidance cache reused %d steps", gcache.hits)
             if saved is not None:
-                base.unet.set_attn_processor(saved)
-            del kw, pipe
-            held.clear()
-            sched.__dict__.pop("step", None)
+                unet.set_attn_processor(saved)
+        if mask is not None:
+            lat = lat * mask + orig * inv_mask
         ctx.check()
+        lat = lat.to(dt)
         if req.keep_latents:
             self.last_latents = lat.to("cpu", torch.float16)
         if not req.decode:
@@ -698,3 +782,75 @@ class IllustriousEngine(Engine):
         for i, im in enumerate(out):
             im.info["seed"] = int(req.seed) + i
         return out
+
+
+class _PagProc:
+    """mid block self attention for pag: the trailing ptb rows get identity attention (the value projection)"""
+
+    def __init__(self, state: dict):
+        from diffusers.models.attention_processor import AttnProcessor2_0
+
+        self.state = state
+        self.base = AttnProcessor2_0()
+
+    def __call__(self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, temb=None, *a, **k):
+        p = self.state["ptb"]
+        if not p:
+            return self.base(attn, hidden_states, encoder_hidden_states, attention_mask, temb)
+        org = self.base(attn, hidden_states[:-p], encoder_hidden_states, attention_mask, temb)
+        ptb = attn.to_out[1](attn.to_out[0](attn.to_v(hidden_states[-p:])))
+        return torch.cat([org, ptb])
+
+
+def _set_pag(unet, state: dict):
+    saved = unet.attn_processors
+    proc = _PagProc(state)
+    for name, mod in unet.named_modules():
+        if name.startswith("mid_block") and name.endswith("attn1"):
+            mod.set_processor(proc)
+    return saved
+
+
+def _cache_prompt_projections(unet, context_ids: set[int]):
+    """Reuse text K/V for the lifetime of one sample, after the active LoRAs are set."""
+    from diffusers.models.attention_processor import Attention
+
+    remaining = 128 * 2**20
+    original = []
+
+    def wrap(forward):
+        cached = {}
+
+        def project(x, *args, **kwargs):
+            nonlocal remaining
+            key = id(x)
+            if args or kwargs or key not in context_ids:
+                return forward(x, *args, **kwargs)
+            if key not in cached:
+                y = forward(x)
+                size = y.numel() * y.element_size()
+                if size <= remaining:
+                    cached[key] = y
+                    remaining -= size
+                return y
+            return cached[key]
+
+        return project
+
+    for attn in unet.modules():
+        if not isinstance(attn, Attention) or not attn.is_cross_attention or attn.norm_cross:
+            continue
+        for module in (attn.to_k, attn.to_v):
+            if module is None:
+                continue
+            original.append((module, module.__dict__.get("forward")))
+            module.forward = wrap(module.forward)
+
+    def detach():
+        for module, forward in original:
+            if forward is None:
+                module.__dict__.pop("forward", None)
+            else:
+                module.forward = forward
+
+    return detach

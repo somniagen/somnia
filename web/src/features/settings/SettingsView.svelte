@@ -127,6 +127,8 @@
   })
 
   const urls = $derived(net?.lanEnabled ? net.urls : [])
+  const smallMac = $derived(!!net && net.memory > 0 && net.memory < 16 * 2 ** 30)
+  const midMac = $derived(!!net && net.memory > 0 && net.memory < 24 * 2 ** 30)
   $effect(() => {
     const u = urls[qrFor] ?? urls[0]
     if (!u) {
@@ -350,10 +352,30 @@
               <span class="lbl">Keep models loaded <InfoTip text="Faster next run, but holds VRAM while idle." /></span>
               <Toggle checked={s.keepModelsLoaded} disabled={readonly} aria-label="Keep models loaded" onchange={(v) => save({ keepModelsLoaded: v })} />
             </div>
-            <div class="line" data-find="offload memory gpu">
-              <span class="lbl">Low VRAM <InfoTip text="Offloads parts of the model to system memory. Slower, fits smaller GPUs." /></span>
-              <Toggle checked={s.lowVram} disabled={readonly} aria-label="Low VRAM" onchange={(v) => save({ lowVram: v })} />
-            </div>
+            {#if net?.device === 'mps'}
+              <div class="line" data-find="offload memory sequential mac apple metal">
+                <span class="lbl">Sequential offload <InfoTip text="Streams the model layer by layer: slower, but uses the least memory. Always on below 16 GB." /></span>
+                <Toggle
+                  checked={s.sequentialOffload || smallMac}
+                  disabled={readonly || smallMac}
+                  aria-label="Sequential offload"
+                  onchange={(v) => save({ sequentialOffload: v })}
+                />
+              </div>
+              <div class="line" data-find="offload memory low vram mac">
+                <span class="lbl">Low memory <InfoTip text="Idle model parts leave GPU memory so macOS can compress them. Each image then copies the model around, about 2 s slower. Always on below 24 GB." /></span>
+                <Toggle checked={s.lowVram || midMac} disabled={readonly || midMac} aria-label="Low memory" onchange={(v) => save({ lowVram: v })} />
+              </div>
+              <div class="line" data-find="mlx apple metal speed anima">
+                <span class="lbl">MLX for Anima <InfoTip text="Runs the Anima model on Apple's MLX instead of PyTorch. Faster attention, same images within rounding. Text encoder and VAE stay on PyTorch. Not used with sequential offload." /></span>
+                <Toggle checked={s.appleMlx} disabled={readonly} aria-label="MLX for Anima" onchange={(v) => save({ appleMlx: v })} />
+              </div>
+            {:else}
+              <div class="line" data-find="offload memory gpu">
+                <span class="lbl">Low VRAM <InfoTip text="Offloads parts of the model to system memory. Slower, fits smaller GPUs." /></span>
+                <Toggle checked={s.lowVram} disabled={readonly} aria-label="Low VRAM" onchange={(v) => save({ lowVram: v })} />
+              </div>
+            {/if}
             <div class="line" data-find="tf32 fp16 speed rtx cuda">
               <span class="lbl">NVIDIA optimizations <InfoTip text="TF32 and fp16 accumulation matmuls, cuDNN attention, fp16 Anima. Faster on RTX cards, tiny numeric differences." /></span>
               <Toggle

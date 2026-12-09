@@ -25,6 +25,7 @@ def _conn() -> sqlite3.Connection:
         _db.execute("create table if not exists prompts (id text primary key, data text not null)")
         _db.execute("create table if not exists gallery (id text primary key, created integer not null, data text not null)")
         _db.execute("create table if not exists grids (id text primary key, created integer not null, data text not null)")
+        _db.execute("create table if not exists configs (id text primary key, data text not null)")
         _db.execute("create index if not exists gallery_created on gallery (created desc)")
         cols = {r[1] for r in _db.execute("pragma table_info(gallery)")}
         if "stack" not in cols:
@@ -109,6 +110,53 @@ def delete_prompt(pid: str) -> None:
     with _lock:
         c = _conn()
         c.execute("delete from prompts where id=?", (pid,))
+        c.commit()
+
+
+_CONFIG_KEYS = ("name", "family", "params", "positive", "negative", "withPrompt")
+
+
+def list_configs() -> list[dict]:
+    with _lock:
+        rows = _conn().execute("select data from configs").fetchall()
+    items = [json.loads(r[0]) for r in rows]
+    items.sort(key=lambda p: p.get("updatedAt", 0), reverse=True)
+    return items
+
+
+def _save_config(p: dict) -> dict:
+    with _lock:
+        c = _conn()
+        c.execute("insert or replace into configs (id, data) values (?, ?)", (p["id"], json.dumps(p)))
+        c.commit()
+    return p
+
+
+def create_config(body: dict) -> dict:
+    t = now_ms()
+    p = {"id": uuid.uuid4().hex[:12], **{k: body.get(k) for k in _CONFIG_KEYS}, "createdAt": t, "updatedAt": t}
+    p["name"] = p["name"] or ""
+    p["params"] = p["params"] or {}
+    return _save_config(p)
+
+
+def update_config(cid: str, body: dict) -> dict | None:
+    with _lock:
+        r = _conn().execute("select data from configs where id=?", (cid,)).fetchone()
+    if not r:
+        return None
+    old = json.loads(r[0])
+    for k in _CONFIG_KEYS:
+        if k in body:
+            old[k] = body[k]
+    old["updatedAt"] = now_ms()
+    return _save_config(old)
+
+
+def delete_config(cid: str) -> None:
+    with _lock:
+        c = _conn()
+        c.execute("delete from configs where id=?", (cid,))
         c.commit()
 
 

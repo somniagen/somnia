@@ -19,6 +19,11 @@ export type AxisKind =
   | 'detDenoise'
   | 'variation'
   | 'stepCache'
+  | 'cfgCache'
+  | 'guidanceInterval'
+  | 'apg'
+  | 'detail'
+  | 'nag'
 
 export type Input = 'int' | 'number' | 'select' | 'lines' | 'size'
 
@@ -70,7 +75,12 @@ export const KINDS: KindDef[] = [
   },
   { kind: 'pag', label: 'PAG scale', input: 'number', placeholder: '0, 1.5, 3', patch: (v) => ({ pag: { enabled: Number(v) > 0, scale: v } }) },
   { kind: 'cfgRescale', label: 'CFG rescale', input: 'number', placeholder: '0, 0.35, 0.7', patch: (v) => ({ cfgRescale: v }) },
-  { kind: 'stepCache', label: 'Step cache', input: 'int', placeholder: '0, 1, 2', patch: (v) => ({ stepCache: v }), show: (v) => ['Off', 'Light', 'Fast'][Number(v)] ?? String(v) },
+  { kind: 'stepCache', label: 'Step cache', input: 'int', placeholder: '0, 1, 2, 3', patch: (v) => ({ stepCache: v }), show: (v) => ['Off', 'Light', 'Fast', 'Forecast'][Number(v)] ?? String(v) },
+  { kind: 'cfgCache', label: 'Guidance cache', input: 'int', placeholder: '0, 1, 2', patch: (v) => ({ cfgCache: v }), show: (v) => ['Off', 'Light', 'Fast'][Number(v)] ?? String(v) },
+  { kind: 'guidanceInterval', label: 'Guidance interval', input: 'int', placeholder: '0, 1', patch: (v) => ({ guidanceInterval: Number(v) > 0 }), show: (v) => (Number(v) > 0 ? 'On' : 'Off') },
+  { kind: 'apg', label: 'APG', input: 'int', placeholder: '0, 1', patch: (v) => ({ apg: Number(v) > 0 }), show: (v) => (Number(v) > 0 ? 'On' : 'Off') },
+  { kind: 'detail', label: 'Detail daemon', input: 'number', placeholder: '0, 0.1, 0.2', patch: (v) => ({ detail: { enabled: Number(v) > 0, amount: v } }) },
+  { kind: 'nag', label: 'NAG scale', input: 'number', placeholder: '0, 2, 3', patch: (v) => ({ nag: { enabled: Number(v) > 0, scale: v } }) },
   { kind: 'vae', label: 'VAE', input: 'select', patch: (v) => ({ vae: v || null }), show: (v) => (v ? short(String(v)) : 'Built in') },
   {
     kind: 'size',

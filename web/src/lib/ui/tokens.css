@@ -88,8 +88,9 @@
   --control-h-sm: 28px;
   --touch: 44px;
 
-  --z-popover: 50;
-  --z-modal: 60;
+  /* full screen overlays (lightbox, compare) sit below the menus they open */
+  --z-modal: 50;
+  --z-popover: 60;
   --z-toast: 70;
   --z-progress: 80;
   --z-tooltip: 90;

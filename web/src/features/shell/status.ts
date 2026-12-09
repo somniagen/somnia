@@ -29,6 +29,17 @@ export function statusText(p: Progress | null): string {
   return hasSteps(p) ? `${base} ${p.step}/${p.total}` : base
 }
 
+// a1111 style: s/it while a step takes a second or more, it/s below that
+export function stepRate(s: number | null | undefined) {
+  if (!s || !isFinite(s) || s <= 0) return ''
+  return s >= 1 ? `${s.toFixed(2)} s/it` : `${(1 / s).toFixed(2)} it/s`
+}
+
+export function gb(used: number, total: number) {
+  const g = (b: number) => b / 2 ** 30
+  return `${g(used).toFixed(1)}/${Math.round(g(total))} GB`
+}
+
 export function eta(s: number | null | undefined) {
   if (s === null || s === undefined || !isFinite(s) || s <= 0) return ''
   const t = Math.round(s)

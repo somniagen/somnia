@@ -71,16 +71,23 @@ def lora_deltas(sd: dict[str, torch.Tensor], targets: dict[str, list[str]]) -> t
     return found, len(unused)
 
 
+def factors(hit: tuple, strength: float) -> tuple[torch.Tensor, torch.Tensor | None, float]:
+    # (up, down, scale) with delta = up @ down * scale, or (full delta, None, scale) for diff loras
+    if isinstance(hit[0], str):
+        return hit[1], None, strength
+    up, down, alpha = hit
+    scale = (float(alpha) / down.shape[0]) if alpha is not None else 1.0
+    return up.flatten(1), down.flatten(1), scale * strength
+
+
+@torch.no_grad()
+def delta(hit: tuple, shape, strength: float, dev="cpu") -> torch.Tensor:
+    up, down, scale = factors(hit, strength)
+    if down is None:
+        return up.to(dev, torch.float32) * scale
+    return torch.mm(up.to(dev, torch.float32), down.to(dev, torch.float32)).reshape(shape) * scale
+
+
 @torch.no_grad()
 def apply_delta(param: torch.Tensor, hit: tuple, strength: float) -> None:
-    dev = param.device
-    if isinstance(hit[0], str):
-        param.add_((hit[1].to(dev, torch.float32) * strength).to(param.dtype))
-        return
-    up, down, alpha = hit
-    up = up.to(dev, torch.float32)
-    down = down.to(dev, torch.float32)
-    rank = down.shape[0]
-    scale = (float(alpha) / rank) if alpha is not None else 1.0
-    w = torch.mm(up.flatten(1), down.flatten(1)).reshape(param.shape)
-    param.add_((w * (scale * strength)).to(param.dtype))
+    param.add_(delta(hit, param.shape, strength, param.device).to(param.dtype))

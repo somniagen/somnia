@@ -3,9 +3,13 @@
   import { api } from '$lib/api'
   import { session } from '$lib/session.svelte'
   import type { CivitaiModel, LocalModel, ModelKind } from '$lib/types'
+  import AssetList from '$features/assets/AssetList.svelte'
+  import AssetsPanel from '$features/assets/AssetsPanel.svelte'
+  import { assets } from '$features/assets/store.svelte'
   import CivitaiDetail from './CivitaiDetail.svelte'
   import { modelDefaults } from './defaults.svelte'
   import { models } from './store.svelte'
+  import { useModel } from './use'
   import { fmtSize } from './util'
 
   const KINDS: { value: ModelKind; label: string }[] = [
@@ -53,18 +57,7 @@
     return out
   })
 
-  function use(m: LocalModel) {
-    if (m.kind === 'checkpoint') {
-      if (m.family) session.setFamily(m.family)
-      session.update({ model: m.id })
-      if (!modelDefaults.apply(m.id)) toast.success('Model set', { description: m.name })
-    } else if (m.kind === 'lora') {
-      if (m.family && m.family !== session.family) session.setFamily(m.family)
-      session.addLora(m.id, modelDefaults.weight(m.id))
-      models.touch(m.id)
-      toast.success('LoRA added', { description: m.name })
-    }
-  }
+  const use = useModel
 
   async function remove() {
     const m = confirm
@@ -87,12 +80,12 @@
     }
   }
 
-  async function openUpdate(m: LocalModel) {
+  async function openUpdate(m: LocalModel, update = true) {
     const c = m.civitai
-    if (!c?.updateVersionId) return
+    if (!c?.modelId || (update && !c.updateVersionId)) return
     try {
       detail = await api.civitaiModel(c.modelId)
-      detailVersion = c.updateVersionId
+      detailVersion = update ? (c.updateVersionId ?? null) : c.versionId
       detailOpen = true
     } catch (e) {
       toast.error('Civitai unavailable', { description: String(e instanceof Error ? e.message : e) })
@@ -104,6 +97,7 @@
 </script>
 
 <div class="lib">
+  {#if models.loaded && models.list.length}<AssetsPanel />{/if}
   <div class="bar">
     <div class="seg"><Segmented items={kinds} bind:value={kind} size="sm" /></div>
     <div class="grow"></div>
@@ -146,6 +140,13 @@
     <div class="grid">
       {#each Array(6) as _}<Skeleton height="260px" radius="var(--r-lg)" />{/each}
     </div>
+  {:else if !models.list.length}
+    <div class="first">
+      <EmptyState icon="deployed_code" title="No models yet" description="Download a base model to start, or add a model folder in settings." compact>
+        <Button size="sm" icon="folder" onclick={() => (location.hash = '#/settings/storage')}>Folders</Button>
+      </EmptyState>
+      <AssetList items={assets.suggested.length ? assets.suggested : assets.items.filter((a) => a.group === 'base')} />
+    </div>
   {:else if !shown.length}
     <EmptyState icon="deployed_code" title="Nothing here" description={q ? undefined : 'Add model folders in settings, or get some from Civitai.'} />
   {:else}
@@ -154,6 +155,9 @@
         {@const url = link(m)}
         <Surface level={1} padding="0" class="card">
           <div class="pv" class:tall={m.kind === 'checkpoint' || m.kind === 'lora'}>
+            {#if m.civitai?.modelId}
+              <button type="button" class="open" aria-label="Examples and details" onclick={() => openUpdate(m, false)}></button>
+            {/if}
             {#if m.previewUrl}
               <img src={m.previewUrl} alt="" loading="lazy" />
             {:else}
@@ -214,9 +218,28 @@
 <CivitaiDetail model={detail} initialVersion={detailVersion} bind:open={detailOpen} />
 
 <style>
+  .open {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .open:active ~ img {
+    transform: scale(0.99);
+  }
   .bar :global(.search) {
     flex: 1;
     min-width: 140px;
+  }
+  .first {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    width: min(640px, 100%);
+    margin: 0 auto;
   }
   .lib {
     display: flex;
@@ -282,6 +305,7 @@
   }
   .upd {
     position: absolute;
+    z-index: 2;
     top: 6px;
     right: 6px;
     display: grid;

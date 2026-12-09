@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ..stepcache import StepCache
+from ..stepcache import Forecast, StepCache
 
 
 def _fma(base: torch.Tensor, a: torch.Tensor, b: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
@@ -31,6 +31,25 @@ def _rope_apply(t: torch.Tensor, rope: tuple[torch.Tensor, torch.Tensor]) -> tor
     return _fma(t * cos, torch.cat([t[..., half:], t[..., :half]], dim=-1), sin, t.dtype)
 
 
+class PromptKV:
+    """prompt projections shared by the denoising steps of one sample"""
+
+    def __init__(self, budget=128 * 2**20):
+        self.remaining = budget
+        self.projections = {}
+
+    def get(self, attn, context):
+        key = (attn, context)
+        if key in self.projections:
+            return self.projections[key]
+        size = 2 * context.shape[0] * context.shape[1] * attn.v_proj.out_features * context.element_size()
+        if size > self.remaining:
+            return context
+        pair = self.projections[key] = attn._kv(context)
+        self.remaining -= size
+        return pair
+
+
 class Attention(nn.Module):
     def __init__(self, dim: int, context_dim: int | None, heads: int, head_dim: int):
         super().__init__()
@@ -46,17 +65,50 @@ class Attention(nn.Module):
         self.v_proj = nn.Linear(context_dim, inner, bias=False)
         self.output_proj = nn.Linear(inner, dim, bias=False)
 
-    def forward(self, x, context=None, rope=None):
+    def _kv(self, ctx):
+        if isinstance(ctx, tuple):
+            return ctx
+        n = ctx.shape[0]
+        k = self.k_norm(self.k_proj(ctx).view(n, -1, self.heads, self.head_dim))
+        return k.transpose(1, 2), self.v_proj(ctx).view(n, -1, self.heads, self.head_dim).transpose(1, 2)
+
+    def forward(self, x, context=None, rope=None, bias=None, nag=None, pag_rows: int = 0):
+        # bias: additive logits over the context tokens (log prompt weights), nag: (negative context, its bias, scale,
+        # tau, alpha) applied to the first rows of the batch (the cond rows)
         ctx = x if context is None else context
         b = x.shape[0]
         q = self.q_norm(self.q_proj(x).view(b, -1, self.heads, self.head_dim))
-        k = self.k_norm(self.k_proj(ctx).view(b, -1, self.heads, self.head_dim))
-        v = self.v_proj(ctx).view(b, -1, self.heads, self.head_dim)
         if self.is_self and rope is not None:
-            q = _rope_apply(q, rope)
-            k = _rope_apply(k, rope)
-        o = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
-        return self.output_proj(o.transpose(1, 2).reshape(b, -1, self.heads * self.head_dim))
+            k = self.k_norm(self.k_proj(ctx).view(b, -1, self.heads, self.head_dim))
+            q = _rope_apply(q, rope).transpose(1, 2)
+            k = _rope_apply(k, rope).transpose(1, 2)
+            v = self.v_proj(ctx).view(b, -1, self.heads, self.head_dim).transpose(1, 2)
+        else:
+            q = q.transpose(1, 2)
+            k, v = self._kv(ctx)
+        o = F.scaled_dot_product_attention(q, k, v, attn_mask=None if bias is None else bias.to(q.dtype))
+        if pag_rows:
+            # safe pag: the trailing rows get attention blended most of the way to identity
+            o = torch.cat([o[:-pag_rows], torch.lerp(o[-pag_rows:], v[-pag_rows:], 0.75)])
+        o = o.transpose(1, 2).reshape(b, -1, self.heads * self.head_dim)
+        if nag is not None:
+            o = _nag(self, q, o, *nag)
+        return self.output_proj(o)
+
+
+def _nag(attn: Attention, q, o, nctx, nbias, scale: float, tau: float, alpha: float):
+    # normalized attention guidance: push the cond attention output away from the negative prompt's, clip the
+    # l1 norm growth at tau and blend back toward the plain output by alpha
+    k, v = attn._kv(nctx)
+    n = k.shape[0]
+    on = F.scaled_dot_product_attention(q[:n], k, v, attn_mask=None if nbias is None else nbias.to(q.dtype))
+    on = on.transpose(1, 2).reshape(n, -1, attn.heads * attn.head_dim).float()
+    op = o[:n].float()
+    z = op + scale * (op - on)
+    ratio = z.abs().sum(-1, keepdim=True) / op.abs().sum(-1, keepdim=True).clamp_min(1e-6)
+    z = z * (ratio.clamp(max=tau) / ratio.clamp_min(1e-6))
+    z = alpha * z + (1 - alpha) * op
+    return torch.cat([z.to(o.dtype), o[n:]]) if n < o.shape[0] else z.to(o.dtype)
 
 
 class FeedForward(nn.Module):
@@ -86,7 +138,7 @@ class Block(nn.Module):
         self.adaln_modulation_cross_attn = _adaln(dim, lora_dim, 3)
         self.adaln_modulation_mlp = _adaln(dim, lora_dim, 3)
 
-    def forward(self, x, emb, context, rope, adaln_lora):
+    def forward(self, x, emb, context, rope, adaln_lora, bias=None, nag=None, pag_rows: int = 0):
         cdt = emb.dtype
         b, t, h, w, d = x.shape
 
@@ -99,11 +151,11 @@ class Block(nn.Module):
 
         # the residual stream is owned by this forward, so it is updated in place
         sh, sc, g = mod(self.adaln_modulation_self_attn)
-        r = self.self_attn(norm(self.layer_norm_self_attn, sh, sc).view(b, -1, d), None, rope).view(b, t, h, w, d)
+        r = self.self_attn(norm(self.layer_norm_self_attn, sh, sc).view(b, -1, d), None, rope, None, None, pag_rows).view(b, t, h, w, d)
         _residual(x, g, r)
 
         sh, sc, g = mod(self.adaln_modulation_cross_attn)
-        r = self.cross_attn(norm(self.layer_norm_cross_attn, sh, sc).view(b, -1, d), context).view(b, t, h, w, d)
+        r = self.cross_attn(norm(self.layer_norm_cross_attn, sh, sc).view(b, -1, d), context, None, bias, nag).view(b, t, h, w, d)
         _residual(x, g, r)
 
         sh, sc, g = mod(self.adaln_modulation_mlp)
@@ -120,9 +172,10 @@ class FinalLayer(nn.Module):
         self.adaln_modulation = _adaln(dim, lora_dim, 2)
 
     def forward(self, x, emb, adaln_lora):
+        # the fp32 stream peaks far past the fp16 range, so it is normalized before the cast to the weights' dtype
         sh, sc = (self.adaln_modulation(emb) + adaln_lora[:, :, : 2 * self.dim]).chunk(2, dim=-1)
-        x = self.layer_norm(x) * (1 + sc[:, :, None, None, :]) + sh[:, :, None, None, :]
-        return self.linear(x)
+        x = self.layer_norm(x.float()) * (1 + sc[:, :, None, None, :].float()) + sh[:, :, None, None, :].float()
+        return self.linear(x.to(self.linear.weight.dtype))
 
 
 class TimestepEmbedding(nn.Module):
@@ -295,6 +348,25 @@ class AnimaDiT(nn.Module):
         self._rope: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
         self.cache: StepCache | None = None
         self.cache_rest: torch.Tensor | None = None
+        self.forecast: Forecast | None = None
+        # per step knobs set by the engine: blocks to skip, the pag block and how many trailing rows it perturbs
+        self.skip: tuple[int, ...] = ()
+        self.pag_block = -1
+        self.pag_rows = 0
+        self.compiled = False
+
+    def compile_blocks(self, on: bool) -> None:
+        # regional compile: every block shares one graph, so it is built once per shape in a few seconds
+        if on:
+            import torch._dynamo
+
+            torch._dynamo.config.recompile_limit = max(32, torch._dynamo.config.recompile_limit)
+        for blk in self.blocks:
+            if on:
+                blk.compile()
+            else:
+                blk._compiled_call_impl = None
+        self.compiled = on
 
     def encode_text(self, hidden: torch.Tensor, t5_ids: torch.Tensor, t5_weights: torch.Tensor | None = None, min_len: int = 512):
         out = self.llm_adapter(hidden, t5_ids)
@@ -304,7 +376,7 @@ class AnimaDiT(nn.Module):
             out = F.pad(out, (0, 0, 0, min_len - out.shape[1]))
         return out
 
-    def forward(self, x: torch.Tensor, timesteps: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, timesteps: torch.Tensor, context: torch.Tensor, bias=None, nag=None, prompt_kv: PromptKV | None = None) -> torch.Tensor:
         b, c, T, H, W = x.shape
         ph, pw = (-H) % self.patch, (-W) % self.patch
         if ph or pw:
@@ -321,25 +393,43 @@ class AnimaDiT(nn.Module):
             timesteps = timesteps[:, None]
         emb, adaln_lora = self.t_embedder[1](self.t_embedder[0](timesteps).to(h.dtype))
         emb = self.t_embedding_norm(emb)
-        if h.dtype == torch.float16:
-            h = h.float()
+        # the residual stream stays fp32 for every compute dtype (velocity error ~3x lower than a bf16 stream)
+        h = h.float()
         sc = self.cache
-        if sc is None:
-            for blk in self.blocks:
-                h = blk(h, emb, context, rope, adaln_lora)
+        fc = self.forecast
+        def block(j, h):
+            blk = self.blocks[j]
+            ctx, ng = context, nag
+            if prompt_kv is not None:
+                ctx = prompt_kv.get(blk.cross_attn, ctx)
+                if ng is not None:
+                    ng = (prompt_kv.get(blk.cross_attn, ng[0]), *ng[1:])
+            return blk(h, emb, ctx, rope, adaln_lora, bias, ng, self.pag_rows if j == self.pag_block else 0)
+
+        def run(h, start=0):
+            for j in range(start, len(self.blocks)):
+                if j not in self.skip:
+                    h = block(j, h)
+            return h
+
+        if fc is not None and not fc.full:
+            h = fc.predict(torch.cat)
+        elif sc is None or sc.bypass:
+            h = run(h)
+            if fc is not None and fc.full:
+                fc.record(h)
         else:
             inp = h.clone()
-            h = self.blocks[0](h, emb, context, rope, adaln_lora)
+            h = block(0, h)
             first = h - inp
             del inp
             if sc.check(first):
                 h += self.cache_rest
             else:
                 start = h.clone()
-                for blk in self.blocks[1:]:
-                    h = blk(h, emb, context, rope, adaln_lora)
+                h = run(h, 1)
                 self.cache_rest = h - start
-        out = self.final_layer(h.to(context.dtype), emb, adaln_lora)
+        out = self.final_layer(h, emb, adaln_lora)
         p, r = self.patch, self.t_patch
         out = out.view(b, t, hh, ww, p, p, r, self.out_channels).permute(0, 7, 1, 6, 2, 4, 3, 5)
         out = out.reshape(b, self.out_channels, t * r, hh * p, ww * p)

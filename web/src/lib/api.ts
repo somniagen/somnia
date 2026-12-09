@@ -1,4 +1,6 @@
 import type {
+  AssetDownloadResult,
+  AssetReport,
   CivitaiImage,
   CivitaiModel,
   CivitaiSearchQuery,
@@ -25,6 +27,8 @@ import type {
   RelatedTag,
   Presets,
   SavedPrompt,
+  SavedConfig,
+  CivitaiExampleParams,
   Settings,
   Snapshot,
   Tag,
@@ -45,7 +49,13 @@ export interface GalleryFilter {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    // machine readable reason and missing asset ids (424 missing_assets)
+    public code?: string,
+    public assets?: string[],
+  ) {
     super(message)
   }
 }
@@ -60,11 +70,15 @@ async function req<T>(method: string, path: string, body?: unknown, signal?: Abo
   const res = await fetch(path, init)
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth')) auth.lock()
-    let msg = res.statusText
+    let msg: unknown = res.statusText
     try {
       const j = await res.json()
       msg = j.detail ?? j.message ?? msg
     } catch {}
+    if (msg && typeof msg === 'object' && 'message' in msg) {
+      const d = msg as { message: string; code?: string; assets?: string[] }
+      throw new ApiError(res.status, d.message, d.code, d.assets)
+    }
     throw new ApiError(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg))
   }
   if (res.status === 204) return undefined as T
@@ -140,6 +154,11 @@ export const api = {
   updatePrompt: (p: SavedPrompt) => put<SavedPrompt>(`/api/prompts/${p.id}`, p),
   deletePrompt: (id: string) => del<void>(`/api/prompts/${id}`),
 
+  configs: () => get<SavedConfig[]>('/api/configs'),
+  createConfig: (c: Omit<SavedConfig, 'id' | 'createdAt' | 'updatedAt'>) => post<SavedConfig>('/api/configs', c),
+  updateConfig: (c: SavedConfig) => put<SavedConfig>(`/api/configs/${c.id}`, c),
+  deleteConfig: (id: string) => del<void>(`/api/configs/${id}`),
+
   models: (kind?: ModelKind) => get<LocalModel[]>(`/api/models${qs({ kind })}`),
   rescan: () => post<LocalModel[]>('/api/models/rescan'),
   deleteModel: (id: string) => del<void>(`/api/models/${encodeURIComponent(id)}`),
@@ -156,6 +175,8 @@ export const api = {
   civitaiModel: (id: number) => get<CivitaiModel>(`/api/civitai/models/${id}`),
   civitaiImages: (modelVersionId: number, cursor?: string, limit = 30) =>
     get<{ items: CivitaiImage[]; nextCursor: string | null }>(`/api/civitai/images${qs({ modelVersionId, cursor, limit })}`),
+  civitaiParams: (meta: NonNullable<CivitaiImage['meta']>, width: number, height: number) =>
+    post<CivitaiExampleParams>('/api/civitai/params', { meta, width, height }),
   download: (versionId: number, fileId?: number) => post<Download>('/api/civitai/download', { versionId, fileId }),
   hfSearch: (q: HfSearchQuery, signal?: AbortSignal) => get<HfSearchResult>(`/api/hf/search${qs(q)}`, signal),
   hfRepo: (id: string, category?: string) => get<HfRepoDetail>(`/api/hf/repo/${id}${qs({ category })}`),
@@ -167,6 +188,12 @@ export const api = {
   reloadPlugin: (id: string) => post<PluginInfo>(`/api/plugins/${id}/reload`),
   setPluginEnabled: (id: string, enabled: boolean) => put<PluginInfo>(`/api/plugins/${id}`, { enabled }),
   cancelDownload: (id: string) => del<void>(`/api/downloads/${id}`),
+  pauseDownload: (id: string) => post<void>(`/api/downloads/${id}/pause`),
+  resumeDownload: (id: string) => post<Download>(`/api/downloads/${id}/resume`),
+  disk: () => get<{ path: string; free: number | null }>('/api/downloads/disk'),
+  assets: () => get<AssetReport>('/api/assets'),
+  assetDownload: (ids: string[]) => post<AssetDownloadResult>('/api/assets/download', { ids }),
+  assetSkip: (ids: string[], skipped = true) => post<AssetReport>('/api/assets/skip', { ids, skipped }),
 
   tags: (q: string, limit = 20, signal?: AbortSignal, category?: number) =>
     get<Tag[]>(`/api/tags/search${qs({ q, limit, category })}`, signal),

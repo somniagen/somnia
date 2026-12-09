@@ -31,16 +31,14 @@ def model_name() -> str:
 
 
 def _model_path(name: str) -> str:
-    from huggingface_hub import hf_hub_download
+    # downloads only through the assets offer, the user approves them
+    from . import assets
 
-    from .engine.previews import HF_CACHE
-
-    m = MODELS[name]
-    try:
-        return hf_hub_download(m["repo"], m["file"], cache_dir=str(HF_CACHE), local_files_only=True)
-    except Exception:
-        log.info("downloading background removal model %s", name)
-        return hf_hub_download(m["repo"], m["file"], cache_dir=str(HF_CACHE))
+    aid = assets.BG[name]
+    p = assets.local_path(aid)
+    if p is None:
+        raise assets.Missing(f"{assets.BY_ID[aid]['name']} is not downloaded", [aid])
+    return str(p)
 
 
 def _session(name: str, cpu: bool = False):

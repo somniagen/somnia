@@ -91,6 +91,8 @@ def _detail_prompt(main: str, d: dict) -> str:
 
 def _base_request(p: dict, seed: int) -> SampleRequest:
     pag = p.get("pag") or {}
+    nag = p.get("nag") or {}
+    det = p.get("detail") or {}
     var = p.get("variation") or {}
     vs = float(var.get("strength") or 0.0) if var.get("enabled") else 0.0
     vseed = int(var.get("seed", -1)) if vs > 0 else None
@@ -116,8 +118,18 @@ def _base_request(p: dict, seed: int) -> SampleRequest:
         pag_scale=float(pag.get("scale", 0.0)) if pag.get("enabled") else 0.0,
         cfg_rescale=float(p.get("cfgRescale") or 0.0),
         step_cache=int(p.get("stepCache") or 0),
+        cfg_cache=int(p.get("cfgCache") or 0),
+        guidance_interval=bool(p.get("guidanceInterval")),
+        nag_scale=float(nag.get("scale", 0.0)) if nag.get("enabled") else 0.0,
+        freeu=bool(p.get("freeu")),
+        apg=bool(p.get("apg")),
+        detail=float(det.get("amount", 0.0)) if det.get("enabled") else 0.0,
+        layer_skip=bool(p.get("layerSkip")),
+        vae_2x=bool(p.get("vae2x")),
         variation_seed=vseed,
         variation_strength=vs if vseed is not None else 0.0,
+        rng=p.get("rng") if p.get("rng") in ("gpu", "cpu") else "",
+        ensd=int(p.get("ensd") or 0),
     )
 
 

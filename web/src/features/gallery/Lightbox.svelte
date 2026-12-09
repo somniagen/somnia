@@ -331,7 +331,45 @@
   }
 
   const short = (id: string) => id.split(':').pop()?.replace(/\.(safetensors|ckpt|pt|pth)$/, '') ?? id
+  const level = (v?: number) => ['Off', 'Light', 'Fast', 'Forecast'][v ?? 0] ?? String(v)
+  // every non default setting besides the basics, as label / value rows
+  const extra = $derived.by(() => {
+    if (!p) return []
+    const rows: [string, string][] = [['Clip skip', String(p.clipSkip)], ['VAE', p.vae ? short(p.vae) : 'Built in']]
+    if (p.textEncoder) rows.push(['Text encoder', short(p.textEncoder)])
+    if (p.cfgRescale) rows.push(['CFG rescale', String(p.cfgRescale)])
+    if (p.pag?.enabled) rows.push(['PAG', String(p.pag.scale)])
+    if (p.stepCache) rows.push(['Step cache', level(p.stepCache)])
+    if (p.cfgCache) rows.push(['Guidance cache', level(p.cfgCache)])
+    if (p.guidanceInterval) rows.push(['Guidance interval', 'On'])
+    if (p.nag?.enabled) rows.push(['NAG', String(p.nag.scale)])
+    if (p.freeu) rows.push(['FreeU', 'On'])
+    if (p.apg) rows.push(['APG', 'On'])
+    if (p.detail?.enabled) rows.push(['Detail daemon', String(p.detail.amount)])
+    if (p.layerSkip) rows.push(['Layer skip', 'On'])
+    if (p.vae2x) rows.push(['2x decoder', 'On'])
+    if (p.variation?.enabled && p.variation.strength) rows.push(['Variation', `${p.variation.seed} @ ${p.variation.strength}`])
+    const sp = p.secondPass
+    if (sp?.enabled)
+      rows.push([
+        'Second pass',
+        [`${sp.scale}x ${sp.upscaler ? short(sp.upscaler) : 'latent'}`, `${sp.steps} steps`, `denoise ${sp.denoise}`, sp.model && short(sp.model), sp.sampler, sp.scheduler, sp.cfg != null && `cfg ${sp.cfg}`]
+          .filter(Boolean)
+          .join(', '),
+      ])
+    const dets = p.detailers?.filter((d) => d.enabled) ?? []
+    if (dets.length) rows.push(['Detailers', dets.map((d) => short(d.detector)).join(', ')])
+    const up = p.upscale
+    if (up?.enabled) rows.push(['Upscale', `${up.scale}x ${up.upscaler ? short(up.upscaler) : ''}${up.tiled?.enabled ? ', tiled refine' : ''}`])
+    const rt = p.runtime
+    if (rt) rows.push(['Ran on', [rt.device, rt.mlx ? 'MLX' : '', rt.nvidiaOptimizations ? 'NVIDIA opts' : ''].filter(Boolean).join(', ')])
+    return rows
+  })
   const date = (t: number) => new Date(t * (t < 1e12 ? 1000 : 1)).toLocaleString()
+  const took = (ms: number) => {
+    const s = ms / 1000
+    return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, '0')}s`
+  }
   const pct = $derived(Math.round(z * fit * 100))
 
   $effect(() => {
@@ -383,11 +421,8 @@
           {#each p.loras as l}<div class="lora">{short(l.id)} <span class="w">{l.weight}</span></div>{/each}
         </div>
       {/if}
-      <div class="flags">
-        {#if p.secondPass.enabled}<span>Second pass</span>{/if}
-        {#each p.detailers.filter((d) => d.enabled) as _}<span>Detailer</span>{/each}
-        {#if p.upscale.enabled}<span>Upscale</span>{/if}
-        {#if p.pag.enabled}<span>PAG</span>{/if}
+      <div class="grid">
+        {#each extra as [k, v] (k)}<div title={v}><span>{k}</span>{v}</div>{/each}
       </div>
       {#if item.editedWith}
         <div class="edited"><span class="icon">edit</span>Edited in {item.editedWith.name}</div>
@@ -402,11 +437,14 @@
           {/snippet}
         </Menu>
       </div>
-      <div class="date">{date(item.createdAt)}</div>
+      <div class="date">
+        {date(item.createdAt)}
+        {#if item.genMs}<span class="took" title="Generation time"><span class="icon">timer</span>{took(item.genMs)}</span>{/if}
+      </div>
       <div class="btns">
         <Button variant="primary" icon="history" full onclick={() => (reuse(item), (sheet = false), onclose())}>Reuse params</Button>
-        <Button icon="download" onclick={() => download(item)}>Save</Button>
-        <SendTo get={() => promptOf(p)} only={['inpaint', 'grid']} after={() => ((sheet = false), onclose())} size="md" />
+        <IconButton icon="download" label="Save image" variant="default" size="md" onclick={() => download(item)} />
+        <SendTo get={() => promptOf(p)} only={['inpaint', 'grid']} after={() => ((sheet = false), onclose())} size="md" variant="default" />
       </div>
     </div>
   {/if}
@@ -740,21 +778,21 @@
     margin-left: 6px;
     font-variant-numeric: tabular-nums;
   }
-  .flags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .flags span {
-    font-size: var(--fs-xs);
-    padding: 2px 8px;
-    border-radius: var(--r-sm);
-    background: var(--surface-3);
-    color: var(--text-muted);
-  }
   .date {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
     font-size: var(--fs-xs);
     color: var(--text-faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .took {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .took .icon {
+    font-size: 14px;
   }
   .btns {
     display: flex;

@@ -73,8 +73,12 @@ def _detect(image_id: str, detector: str, conf: float) -> list[dict]:
     src = _uploads() / f"{image_id}.png"
     if not src.is_file():
         raise HTTPException(404, "image not found")
+    from .. import assets
+
     try:
         path = models.resolve(detector)
+    except assets.Missing as e:
+        raise assets.http_error(e)
     except Exception:
         raise HTTPException(404, "detector not found")
     img = Image.open(src)

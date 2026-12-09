@@ -47,6 +47,17 @@ async def images(modelVersionId: int, cursor: str | None = None, limit: int = 24
         raise _wrap(e)
 
 
+class ParamsReq(BaseModel):
+    meta: dict
+    width: int = 0
+    height: int = 0
+
+
+@router.post("/civitai/params")
+async def example_params(req: ParamsReq):
+    return await civitai.example_params(req.meta, req.width, req.height)
+
+
 class DownloadReq(BaseModel):
     versionId: int
     fileId: int | None = None
@@ -58,6 +69,12 @@ async def download(req: DownloadReq):
         return await downloads.start(req.versionId, req.fileId)
     except civitai.CivitaiError as e:
         raise _wrap(e)
+    except downloads.DownloadError as e:
+        raise dl_error(e)
+
+
+def dl_error(e: downloads.DownloadError) -> HTTPException:
+    return HTTPException(e.status, {"message": str(e), "code": e.code})
 
 
 @router.get("/downloads")
@@ -70,3 +87,25 @@ async def cancel(did: str):
     if not downloads.cancel(did):
         raise HTTPException(404, "download not found")
     return {"ok": True}
+
+
+@router.post("/downloads/{did}/pause")
+async def pause(did: str):
+    if not downloads.pause(did):
+        raise HTTPException(409, "download is not running")
+    return {"ok": True}
+
+
+@router.post("/downloads/{did}/resume")
+async def resume(did: str):
+    if not downloads.resume(did):
+        raise HTTPException(409, "download is not paused or failed")
+    return downloads.get(did)
+
+
+@router.get("/downloads/disk")
+async def disk():
+    from ..config import settings
+
+    root = settings().downloadRoot
+    return {"path": root, "free": downloads.free_space(root)}

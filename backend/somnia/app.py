@@ -15,7 +15,7 @@ from . import auth, config, jobs, net, plugins
 from .hub import hub
 from .hub import router as hub_router
 
-ROUTERS = ["jobs", "gallery", "settings", "prompts", "models", "civitai", "hf", "tags", "inpaint", "editors", "grids", "auth", "push", "plugins"]
+ROUTERS = ["jobs", "gallery", "settings", "prompts", "configs", "models", "civitai", "hf", "tags", "inpaint", "editors", "grids", "auth", "push", "plugins", "assets"]
 DIST = config.ROOT / "web" / "dist"
 # windows registry mime types are unreliable, service workers and manifests need these exact ones
 MIME = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".webmanifest": "application/manifest+json",

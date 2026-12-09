@@ -40,10 +40,12 @@ def unified() -> bool:
     return is_mps()
 
 
-def empty_cache() -> None:
+def empty_cache(release: bool = False) -> None:
+    # metal buffers are kept cached between runs and components so the allocator reuses them,
+    # they are only handed back to the os when a model is unloaded
     if is_cuda():
         torch.cuda.empty_cache()
-    elif is_mps():
+    elif is_mps() and release:
         torch.mps.empty_cache()
 
 
@@ -63,6 +65,13 @@ def total_memory() -> int:
         except Exception:
             return 0
     return 0
+
+
+def system_memory() -> int:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        return 0
 
 
 def free_memory() -> int:

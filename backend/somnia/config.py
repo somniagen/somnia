@@ -91,6 +91,10 @@ class Settings:
     previewEvery: int = 2
     keepModelsLoaded: bool = True
     lowVram: bool = False
+    # apple silicon: stream layers instead of swapping whole components (always on below 16 GB)
+    sequentialOffload: bool = False
+    # apple silicon: run the anima dit on mlx instead of torch mps
+    appleMlx: bool = True
     nvidiaOptimizations: bool = True
     # background removal model, see bgremove.MODELS
     bgModel: str = "toonout"

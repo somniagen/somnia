@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from . import config, store
+from . import config, presets, store
 from .engine.base import Cancelled, RunContext
 from .hub import hub
 
@@ -75,6 +75,7 @@ def submit(params: dict, count: int = 1, meta: list[dict] | None = None, repeat:
             params = fn(params) or params
         except Exception as e:
             print(f"[somnia] submit hook failed: {e}")
+    params = presets.complete(params)
     count = 1 if repeat else len(meta) if meta else max(1, int(count))
     seeds = _seeds(params, 1 if meta else count) * (count if meta else 1)
     ids = []
@@ -210,11 +211,14 @@ def _loop() -> None:
             job["status"] = "running"
             job["startedAt"] = store.now_ms()
         _broadcast_queue()
+        stop = threading.Event()
+        threading.Thread(target=_stats_loop, args=(job["id"], stop), name="somnia-stats", daemon=True).start()
         try:
             _run_job(job)
         except Exception as e:
             _fail(job, e)
         finally:
+            stop.set()
             nxt = _repeat.pop(job["id"], None)
             if nxt is not None and job["status"] == "done":
                 submit(nxt, repeat=True)
@@ -229,6 +233,23 @@ def _loop() -> None:
                     fn(job, drained)
                 except Exception as e:
                     print(f"[somnia] finish hook failed: {e}")
+
+
+def _stats_loop(job_id: str, stop: threading.Event) -> None:
+    # gpu / memory stats for the status line, once a second while a job runs
+    from . import stats
+
+    while True:
+        try:
+            hub.broadcast({"type": "stats", "jobId": job_id, **stats.sample()})
+        except Exception:
+            pass
+        if stop.wait(1.0):
+            return
+
+
+# phases that report denoising steps, the ones a time per step means something for
+_STEP_PHASES = {"sample", "second", "detail", "refine"}
 
 
 def _fail(job: dict, e: Exception) -> None:
@@ -249,7 +270,12 @@ def _fail(job: dict, e: Exception) -> None:
             pass
     job["status"] = "error"
     job["error"] = msg
-    hub.broadcast({"type": "error", "jobId": job["id"], "message": msg})
+    ev = {"type": "error", "jobId": job["id"], "message": msg}
+    from .assets import Missing
+
+    if isinstance(e, Missing):
+        ev["assets"] = e.ids
+    hub.broadcast(ev)
 
 
 def _data_url(img: Image.Image, size: int = 512) -> str:
@@ -301,8 +327,20 @@ def _run_job(job: dict) -> None:
         phase: str, step: int, total: int, preview: Image.Image | None = None, label: str | None = None, region: dict | None = None
     ) -> None:
         o = overall(phase, step, total)
-        el = time.monotonic() - t0
+        now = time.monotonic()
+        el = now - t0
         eta = round(el / o * (1 - o), 1) if o > 0.03 else None
+        lp, ls, lt = state.get("last", (None, -1, now))
+        if phase in _STEP_PHASES:
+            if phase != lp:
+                # a new phase runs at its own size and step cost
+                state["stepSec"] = None
+            elif step == ls + 1:
+                dt = now - lt
+                prev = state.get("stepSec")
+                state["stepSec"] = dt if prev is None else prev * 0.6 + dt * 0.4
+        state["last"] = (phase, step, now)
+        sps = state.get("stepSec")
         hub.broadcast(
             {
                 "type": "progress",
@@ -312,6 +350,7 @@ def _run_job(job: dict) -> None:
                 "total": total,
                 "overall": round(o, 4),
                 "etaSec": eta,
+                "stepSec": round(sps, 3) if sps is not None and phase in _STEP_PHASES else None,
                 "preview": _data_url(preview, 1024 if region else 512) if preview is not None else None,
                 "label": label,
                 "region": region,
@@ -323,11 +362,13 @@ def _run_job(job: dict) -> None:
         is_cancelled=lambda: job["id"] in _cancel,
         resolve=models.resolve,
         preview_every=config.settings().previewEvery,
+        wants_preview=lambda: bool(hub.clients),
     )
     images = pipeline.run(copy.deepcopy(p), ctx)
     ctx.check()
     progress("save", 1, 1, None)
-    items = [_save_image(img, p, i) for i, img in enumerate(images)]
+    took = store.now_ms() - (job.get("startedAt") or store.now_ms())
+    items = [_save_image(img, p, i, took) for i, img in enumerate(images)]
     job["images"] = items
     job["status"] = "done"
     job["finishedAt"] = store.now_ms()
@@ -337,21 +378,83 @@ def _run_job(job: dict) -> None:
 def a1111_text(p: dict, seed: int) -> str:
     loras = "".join(f"<lora:{l['id']}:{l['weight']}>" for l in p.get("loras") or [])
     prompt = (p.get("prompt") or "") + (" " + loras if loras else "")
-    return (
-        f"{prompt}\nNegative prompt: {p.get('negative', '')}\n"
-        f"Steps: {p.get('steps')}, Sampler: {p.get('sampler')}, Schedule type: {p.get('scheduler')}, "
-        f"CFG scale: {p.get('cfg')}, Seed: {seed}, Size: {p.get('width')}x{p.get('height')}, "
-        f"Model: {p.get('model')}, Clip skip: {p.get('clipSkip')}"
-    )
+    kv = [
+        ("Steps", p.get("steps")),
+        ("Sampler", p.get("sampler")),
+        ("Schedule type", p.get("scheduler")),
+        ("CFG scale", p.get("cfg")),
+        ("Seed", seed),
+        ("Size", f"{p.get('width')}x{p.get('height')}"),
+        ("Model", p.get("model")),
+        ("VAE", p.get("vae")),
+        ("Text encoder", p.get("textEncoder")),
+        ("Clip skip", p.get("clipSkip")),
+    ]
+    if p.get("rng") in ("gpu", "cpu"):
+        kv.append(("RNG", p["rng"].upper()))
+        if p.get("ensd"):
+            kv.append(("ENSD", p["ensd"]))
+    var = p.get("variation") or {}
+    if var.get("enabled") and var.get("strength"):
+        kv += [("Variation seed", var.get("seed")), ("Variation seed strength", var.get("strength"))]
+    pag = p.get("pag") or {}
+    if pag.get("enabled"):
+        kv.append(("PAG scale", pag.get("scale")))
+    if p.get("cfgRescale"):
+        kv.append(("CFG rescale", p.get("cfgRescale")))
+    if p.get("stepCache"):
+        kv.append(("Step cache", p.get("stepCache")))
+    if p.get("cfgCache"):
+        kv.append(("Guidance cache", p.get("cfgCache")))
+    if p.get("guidanceInterval"):
+        kv.append(("Guidance interval", "True"))
+    nag = p.get("nag") or {}
+    if nag.get("enabled"):
+        kv.append(("NAG scale", nag.get("scale")))
+    if p.get("freeu"):
+        kv.append(("FreeU", "True"))
+    if p.get("apg"):
+        kv.append(("APG", "True"))
+    det = p.get("detail") or {}
+    if det.get("enabled"):
+        kv.append(("Detail daemon", det.get("amount")))
+    if p.get("layerSkip"):
+        kv.append(("Layer skip", "True"))
+    if p.get("vae2x"):
+        kv.append(("VAE 2x", "True"))
+    sp = p.get("secondPass") or {}
+    if sp.get("enabled"):
+        kv += [("Hires upscale", sp.get("scale")), ("Hires steps", sp.get("steps")), ("Hires upscaler", sp.get("upscaler") or "latent"), ("Denoising strength", sp.get("denoise"))]
+    up = p.get("upscale") or {}
+    if up.get("enabled"):
+        kv += [("Upscale", up.get("scale")), ("Upscaler", up.get("upscaler"))]
+    dets = [d for d in p.get("detailers") or [] if d.get("enabled")]
+    if dets:
+        kv.append(("Detailers", len(dets)))
+    params = ", ".join(f"{k}: {v}" for k, v in kv if v is not None and v != "")
+    return f"{prompt}\nNegative prompt: {p.get('negative', '')}\n{params}"
 
 
-def _save_image(img: Image.Image, p: dict, idx: int) -> dict:
+def runtime_info(family: str | None) -> dict:
+    # global settings that change the pixels, recorded with every image (reuse ignores them)
+    from .engine import device, optim
+
+    out = {"device": device.name()}
+    if device.is_cuda():
+        out["nvidiaOptimizations"] = optim.enabled()
+    if family == "anima" and device.is_mps():
+        out["mlx"] = optim.use_mlx()
+    return out
+
+
+def _save_image(img: Image.Image, p: dict, idx: int, took: int | None = None) -> dict:
     out = Path(config.settings().outputDir)
     thumbs = out / "thumbs"
     thumbs.mkdir(parents=True, exist_ok=True)
     seed = int(p["seed"]) + idx
     saved = copy.deepcopy(p)
     saved["seed"] = seed
+    saved["runtime"] = runtime_info(saved.get("family"))
     stack = saved.pop("stackId", None)
     stem = time.strftime("%Y%m%d-%H%M%S") + f"-{seed}-{uuid.uuid4().hex[:4]}"
     name = stem + ".png"
@@ -370,6 +473,8 @@ def _save_image(img: Image.Image, p: dict, idx: int) -> dict:
         "height": img.height,
         "seed": seed,
         "createdAt": store.now_ms(),
+        # wall time of the whole job (model load to decode), kept in the gallery only, not in the png
+        "genMs": took,
         "params": saved,
         "stackId": stack,
     }

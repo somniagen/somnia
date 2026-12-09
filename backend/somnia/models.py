@@ -365,6 +365,11 @@ def resolve(model_id: str) -> Path:
                 c = Path(root) / folder / rel
                 if c.exists():
                     return c
+    from . import assets
+
+    ids = assets.for_model(model_id)
+    if ids:
+        raise assets.Missing(f"model not found: {model_id}", ids)
     raise FileNotFoundError(f"model not found: {model_id}")
 
 

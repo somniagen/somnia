@@ -42,3 +42,5 @@ async def download(req: DownloadReq):
         return await downloads.start_hf(req.repo, req.path, req.kind, req.sub, req.size)
     except hf.HfError as e:
         raise _wrap(e)
+    except downloads.DownloadError as e:
+        raise HTTPException(e.status, {"message": str(e), "code": e.code})

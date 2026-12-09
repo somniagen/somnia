@@ -25,7 +25,8 @@ Items lists (`Select`, `WheelPicker`, `Segmented`, `Tabs`) take plain values or 
 | `BottomSheet` | `bind:open`, `title`, `snaps` (viewport fractions, e.g. `[0.5, 0.9]`), `bind:snap`, swipe down dismiss |
 | `Sheet` | Modal on desktop, BottomSheet at <= 640px; union of their props |
 | `toast` / `Toaster` | mount `<Toaster />` once; `toast.success/error/info(msg, { description, action: { label, run }, duration })` |
-| `GlowProgressBar` | `value` 0..1 or `null` (indeterminate), `status` idle/running/success/error, `fixed` (top of viewport), `height` |
+| `GlowProgressBar` | `value` 0..1 or `null` (indeterminate), `status` idle/running/success/error, `fixed` (top of viewport), `glow` (leading edge glow, defaults to `fixed`), `height` |
+| `ProgressBar` | inline non glowing `GlowProgressBar` for panels, lists and downloads (same props minus `fixed` / `glow`) |
 | `Surface` | `level` 0-4, `padding`, `radius`, `as`, `interactive`, `bordered` |
 | `Card` | Surface + `title`, `icon`, `actions` snippet |
 | `Field` | `label`, `info` (InfoTip), `hint`, `error`, `inline`, `trailing` snippet, `children(id)` snippet gets the control id |

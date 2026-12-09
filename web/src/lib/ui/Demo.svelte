@@ -18,6 +18,7 @@
     Menu,
     Modal,
     NumberField,
+    ProgressBar,
     SeedField,
     Segmented,
     Select,
@@ -371,7 +372,7 @@
           <Button size="sm" onclick={runIndet}>Indeterminate</Button>
           <Button size="sm" variant="danger" onclick={() => run(true)}>Fail</Button>
         </div>
-        <GlowProgressBar fixed={false} value={indet ? null : progress} status={pstatus === 'idle' ? 'running' : pstatus} height={4} />
+        <ProgressBar value={indet ? null : progress} status={pstatus === 'idle' ? 'running' : pstatus} height={4} />
         <div class="row wrap">
           <Button size="sm" onclick={() => toast.success('Saved prompt')}>Success</Button>
           <Button size="sm" onclick={() => toast.error('Download failed', { description: 'HTTP 503' })}>Error</Button>

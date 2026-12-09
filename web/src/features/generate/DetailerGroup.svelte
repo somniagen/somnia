@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { assets } from '$features/assets/store.svelte'
   import ModelSelect from '$features/models/ModelSelect.svelte'
   import TextInput from '$features/shell/TextInput.svelte'
   import type { DetailerPass, FamilyInfo, GenParams } from '$lib/types'
@@ -31,6 +32,7 @@
 
 <Group id="detail" title={active ? `Detailers (${active})` : 'Detailers'} icon="face_retouching_natural">
   {#each p.detailers as d, i (i)}
+    {@const miss = assets.forModel(d.detector)}
     <div class="pass">
       <div class="top">
         <Toggle bind:checked={d.enabled} size="sm" aria-label="Enable detailer" />
@@ -39,6 +41,13 @@
         </div>
         <IconButton icon="close" label="Remove" size="sm" onclick={() => p.detailers.splice(i, 1)} />
       </div>
+      {#if miss && miss.status !== 'installed'}
+        <div class="miss">
+          <span class="icon">download</span>
+          <span class="mt">{miss.status === 'downloading' ? 'Downloading' : 'Not downloaded'}</span>
+          {#if miss.status !== 'downloading'}<Button size="sm" icon="download" onclick={() => assets.offer([miss.id])}>Get</Button>{/if}
+        </div>
+      {/if}
       {#if d.enabled}
         <Field label="Denoise" info="How strongly the detected area is repainted.">
           {#snippet children()}<Slider bind:value={d.denoise} min={0} max={1} step={0.01} defaultValue={0.4} />{/snippet}
@@ -76,6 +85,22 @@
 </Group>
 
 <style>
+  .miss {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-md);
+    background: var(--warning-soft);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+  }
+  .miss .icon {
+    font-size: 16px;
+  }
+  .miss .mt {
+    flex: 1;
+  }
   .pass {
     display: flex;
     flex-direction: column;

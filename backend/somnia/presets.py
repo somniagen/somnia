@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import re
 
 SDXL_BUCKETS: list[tuple[int, int]] = [
@@ -15,8 +16,8 @@ SDXL_BUCKETS: list[tuple[int, int]] = [
     (1536, 640),
 ]
 
-ILLUSTRIOUS_SAMPLERS = ["euler_a", "euler", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde", "uni_pc", "heun", "ddim", "lcm"]
-ILLUSTRIOUS_SCHEDULERS = ["normal", "karras", "exponential", "sgm_uniform", "simple", "beta"]
+from .engine.ksampling import SAMPLERS as ILLUSTRIOUS_SAMPLERS
+from .engine.ksampling import SCHEDULERS as ILLUSTRIOUS_SCHEDULERS
 ANIMA_SAMPLERS = ["er_sde", "euler_a", "euler", "res_multistep", "dpmpp_2m"]
 ANIMA_SCHEDULERS = ["simple", "normal", "sgm_uniform", "beta", "beta57", "linear_quadratic"]
 
@@ -79,6 +80,44 @@ def _detailer(prompt: str = "") -> dict:
     }
 
 
+# what the pipeline assumes for a missing field, filled into every job so saved params list everything that ran
+GEN_FALLBACK = {
+    "vae": None,
+    "textEncoder": None,
+    "steps": 28,
+    "cfg": 6.0,
+    "sampler": "euler_a",
+    "scheduler": "normal",
+    "clipSkip": 2,
+    "batchSize": 1,
+    "loras": [],
+    "pag": {"enabled": False, "scale": 0.0},
+    "cfgRescale": 0.0,
+    "stepCache": 0,
+    "cfgCache": 0,
+    "guidanceInterval": False,
+    "nag": {"enabled": False, "scale": 0.0},
+    "freeu": False,
+    "apg": False,
+    "detail": {"enabled": False, "amount": 0.0},
+    "layerSkip": False,
+    "vae2x": False,
+    "variation": {"enabled": False, "seed": -1, "strength": 0.0},
+    "secondPass": {"enabled": False},
+    "detailers": [],
+    "upscale": {"enabled": False},
+    "init": None,
+}
+
+
+def complete(params: dict) -> dict:
+    out = dict(params)
+    for k, v in GEN_FALLBACK.items():
+        if k not in out:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
 def illustrious_defaults() -> dict:
     model = _pick("checkpoint", ["waiillustrious", "wai-illustrious", "wai_illustrious"], "illustrious") or _pick_family(
         "checkpoint", "illustrious"
@@ -104,6 +143,15 @@ def illustrious_defaults() -> dict:
         "pag": {"enabled": False, "scale": 3.0},
         "cfgRescale": 0.0,
         "stepCache": 0,
+        "cfgCache": 0,
+        # ~15% faster, the paper's sdxl range also helps composition
+        "guidanceInterval": True,
+        "nag": {"enabled": False, "scale": 2.0},
+        "freeu": False,
+        "apg": False,
+        "detail": {"enabled": False, "amount": 0.1},
+        "layerSkip": False,
+        "vae2x": False,
         "secondPass": {
             "enabled": False,
             "upscaler": hires,
@@ -152,6 +200,9 @@ def anima_defaults() -> dict:
             "scheduler": "sgm_uniform",
             "clipSkip": 1,
             "pag": {"enabled": False, "scale": 2.0},
+            # forecast ~1.7x and guidance interval ~1.2x, both near identical to a full run
+            "stepCache": 3,
+            "guidanceInterval": True,
         }
     )
     d["secondPass"] = dict(d["secondPass"], steps=20, denoise=0.45)
