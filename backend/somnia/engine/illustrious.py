@@ -297,9 +297,13 @@ class IllustriousEngine(Engine):
             str(path), torch_dtype=device.half(), cache_dir=HF_CACHE, use_safetensors=str(path).endswith(".safetensors")
         )
         pipe.set_progress_bar_config(disable=True)
-        fix = _fp16_vae()
-        if fix is not None:
-            pipe.vae = fix
+        if device.bf16_ok():
+            # the checkpoint's own (often baked custom) vae like forge, bf16 does not overflow like fp16
+            pipe.vae.to(torch.bfloat16)
+        else:
+            fix = _fp16_vae()
+            if fix is not None:
+                pipe.vae = fix
         pipe.unet.set_attn_processor(AttnProcessor2_0())
         pipe.vae.set_attn_processor(AttnProcessor2_0())
         pipe.vae.enable_slicing()
