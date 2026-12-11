@@ -91,7 +91,9 @@
           {/each}
         </div>
         <span class="grow"></span>
-        <div class="conn" class:off={!live.connected} use:tooltip={live.connected ? 'Connected' : 'Reconnecting'} role="status" aria-label={live.connected ? 'Connected' : 'Reconnecting'}></div>
+        <div class="conn" class:off={!live.connected} use:tooltip={{ text: live.connected ? 'Connected' : 'Reconnecting', placement: 'right' }} role="status" aria-label={live.connected ? 'Connected' : 'Reconnecting'}>
+          <span class="icon" aria-hidden="true">{live.connected ? 'link' : 'link_off'}</span>
+        </div>
       </nav>
     {/if}
     <main>{@render children()}</main>
@@ -104,7 +106,7 @@
           </a>
         {/each}
       </nav>
-      {#if !live.connected}<div class="offdot" role="status" aria-label="Reconnecting"></div>{/if}
+      {#if !live.connected}<div class="offdot" role="status" aria-label="Reconnecting"><span class="icon" aria-hidden="true">link_off</span></div>{/if}
     {/if}
   </div>
 {:else}
@@ -225,15 +227,19 @@
     flex: 1;
   }
   .conn {
-    width: 8px;
-    height: 8px;
-    margin-bottom: var(--sp-2);
-    border-radius: 50%;
-    background: var(--success);
-    transition: background-color var(--dur) var(--ease);
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin-bottom: var(--sp-1);
+    color: var(--success);
+    transition: color var(--dur) var(--ease);
+  }
+  .conn .icon {
+    font-size: 18px;
   }
   .conn.off {
-    background: var(--danger);
+    color: var(--danger);
     animation: blink 1.2s ease-in-out infinite;
   }
   @keyframes blink {
@@ -284,13 +290,15 @@
   }
   .offdot {
     position: fixed;
-    top: calc(8px + env(safe-area-inset-top));
-    right: 8px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--danger);
+    top: calc(4px + env(safe-area-inset-top));
+    right: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--danger);
     z-index: var(--z-progress);
     animation: blink 1.2s ease-in-out infinite;
+  }
+  .offdot .icon {
+    font-size: 16px;
   }
 </style>
