@@ -202,9 +202,9 @@ def anima_defaults() -> dict:
             "scheduler": "sgm_uniform",
             "clipSkip": 1,
             "pag": {"enabled": False, "scale": 2.0},
-            # forecast ~1.7x and guidance interval ~1.2x, both near identical to a full run
-            "stepCache": 3,
-            "guidanceInterval": True,
+            # the step forecast and guidance interval are faster but visibly crunchy, so they stay opt in
+            "stepCache": 0,
+            "guidanceInterval": False,
         }
     )
     d["secondPass"] = dict(d["secondPass"], steps=20, denoise=0.45)

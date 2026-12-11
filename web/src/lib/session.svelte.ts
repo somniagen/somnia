@@ -100,6 +100,9 @@ class Session {
         if (!s.v && ill && ill.width === 832 && ill.height === 1216) Object.assign(ill, { width: 1024, height: 1536 })
         // v3 defaults: forge noise and full cfg
         if ((s.v ?? 0) < 3 && ill) Object.assign(ill, { rng: 'gpu', guidanceInterval: false })
+        // v4: anima step forecast and guidance interval off, both visibly hurt quality
+        const an = this.byFamily.anima
+        if ((s.v ?? 0) < 4 && an) Object.assign(an, { stepCache: 0, guidanceInterval: false })
       }
     } catch {}
     this.presets = await api.presets()
@@ -112,7 +115,7 @@ class Session {
     $effect.root(() => {
       $effect(() => {
         const s: Stored = {
-          v: 3,
+          v: 4,
           family: this.family,
           params: $state.snapshot(this.byFamily),
           positive: $state.snapshot(this.positive),
