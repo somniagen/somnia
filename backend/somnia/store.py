@@ -26,6 +26,7 @@ def _conn() -> sqlite3.Connection:
         _db.execute("create table if not exists gallery (id text primary key, created integer not null, data text not null)")
         _db.execute("create table if not exists grids (id text primary key, created integer not null, data text not null)")
         _db.execute("create table if not exists configs (id text primary key, data text not null)")
+        _db.execute("create table if not exists helper_styles (id text primary key, data text not null)")
         _db.execute("create index if not exists gallery_created on gallery (created desc)")
         cols = {r[1] for r in _db.execute("pragma table_info(gallery)")}
         if "stack" not in cols:
@@ -157,6 +158,43 @@ def delete_config(cid: str) -> None:
     with _lock:
         c = _conn()
         c.execute("delete from configs where id=?", (cid,))
+        c.commit()
+
+
+def list_styles() -> list[dict]:
+    with _lock:
+        rows = _conn().execute("select data from helper_styles").fetchall()
+    items = [json.loads(r[0]) for r in rows]
+    items.sort(key=lambda p: p.get("createdAt", 0))
+    return items
+
+
+def get_style(sid: str) -> dict | None:
+    with _lock:
+        r = _conn().execute("select data from helper_styles where id=?", (sid,)).fetchone()
+    return json.loads(r[0]) if r else None
+
+
+def save_style(body: dict, sid: str | None = None) -> dict | None:
+    old = get_style(sid) if sid else None
+    if sid and old is None:
+        return None
+    t = now_ms()
+    p = old or {"id": "u-" + uuid.uuid4().hex[:10], "createdAt": t}
+    p["name"] = str(body.get("name") or p.get("name") or "Style").strip()[:60]
+    p["text"] = str(body.get("text") if "text" in body else p.get("text") or "").strip()[:3000]
+    p["updatedAt"] = t
+    with _lock:
+        c = _conn()
+        c.execute("insert or replace into helper_styles (id, data) values (?, ?)", (p["id"], json.dumps(p)))
+        c.commit()
+    return p
+
+
+def delete_style(sid: str) -> None:
+    with _lock:
+        c = _conn()
+        c.execute("delete from helper_styles where id=?", (sid,))
         c.commit()
 
 

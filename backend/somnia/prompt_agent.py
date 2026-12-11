@@ -57,6 +57,41 @@ MODES = {
     "description in the caption order, add positions and a composition sentence that fits the frame, remove redundancy and contradictions.",
 }
 
+# built in steering for the caption, user styles live in the store
+STYLES = [
+    {
+        "id": "album",
+        "name": "Album key visual",
+        "text": "A decorative anime key visual made like a Japanese doujin music album cover. Open with one sentence naming that format. "
+        "Describe the character as usual, then design the cover around them: one large ornament behind the upper body that fits the theme "
+        "(a filigree ring, halo, clock face or rose window), a few themed floating ornaments (petals, crystal shards, ribbons, paper charms), "
+        "graphic layout elements across the corners (diagonal color panels, dotted lines, musical staff lines, thin frames), and an invented "
+        "short title in widely spaced serif capitals in an empty corner with a small italic subtitle line under it, both quoted in normal "
+        "spelling (the spacing is described, never typed into the quote). "
+        "Give the sunlight direction and what it warms, then a palette of three to five named colors. Pick a dramatic camera "
+        "(high angle, low angle or wide shot from midair) with a leading line toward the subject. End with one sentence on the technique "
+        "shared by character and ornaments: fine tapered lineart, soft cel shading with airbrushed gradients, glossy translucent highlights, "
+        "crisp vector-like edges on the graphic panels. Up to 400 words.",
+    },
+    {
+        "id": "film",
+        "name": "Anime film still",
+        "text": "A single frame from a theatrical anime film. Open with one sentence naming that. Stage a quiet moment in the middle of a story, "
+        "with the character doing something rather than posing for the viewer, and a detailed painted background with its own depth "
+        "(foreground objects, midground, distant layer). Describe the light like a film shot: the time of day, the key light direction, "
+        "bounce light and the shadows it casts. Place the subject off center as in a storyboard. End with one sentence on the technique: "
+        "clean lineart, flat cel shading with one shadow tone, hand painted background art, soft depth of field. No text in the image.",
+    },
+    {
+        "id": "picturebook",
+        "name": "Picture book",
+        "text": "A picture book illustration in gouache and watercolor. Open with one sentence naming that. Keep the scene gentle and readable, "
+        "with simple shapes, a small number of props that tell the story, and a calm background with soft edges and paper texture. "
+        "Give a warm limited palette of three or four named colors. End with one sentence on the technique: visible brush strokes, "
+        "soft pigment blooms at the edges of washes, thin colored pencil lines over the paint.",
+    },
+]
+
 RATIOS = [(1, 1), (5, 4), (4, 3), (3, 2), (16, 9), (2, 1), (21, 9)]
 
 
@@ -260,8 +295,10 @@ def _reaper() -> None:
 threading.Thread(target=_reaper, daemon=True, name="prompt-agent-reaper").start()
 
 
-def _message(mode: str, prompt: str, instruction: str, keep: list[str], context: str, shape: str) -> str:
+def _message(mode: str, prompt: str, instruction: str, keep: list[str], context: str, shape: str, style: str = "") -> str:
     parts = [MODES.get(mode, MODES["extend"])]
+    if style:
+        parts.append("Style direction from the user. Follow it; where it differs from the caption rules (medium, order, length), it wins:\n" + style)
     if shape:
         parts.append(f"Frame: {shape}. Compose for it.")
     if keep:
@@ -284,7 +321,9 @@ def _clean(text: str) -> str:
     return t
 
 
-def run(mode: str, prompt: str, instruction: str = "", keep: list[str] | None = None, context: str = "", width: int = 0, height: int = 0) -> Iterator[dict]:
+def run(
+    mode: str, prompt: str, instruction: str = "", keep: list[str] | None = None, context: str = "", width: int = 0, height: int = 0, style: str = ""
+) -> Iterator[dict]:
     """streams {type: status|text|done|error} events for one rewrite"""
     global _used
     if not _lock.acquire(timeout=TIMEOUT_SEC):
@@ -299,7 +338,7 @@ def run(mode: str, prompt: str, instruction: str = "", keep: list[str] | None = 
         sid = agent.new_session(SYSTEM)
         q: queue.Queue = queue.Queue()
         agent.updates[sid] = q
-        text = _message(mode, prompt, instruction, keep or [], context, frame(width, height))
+        text = _message(mode, prompt, instruction, keep or [], context, frame(width, height), style)
         if not (agent.caps.get("sessionCapabilities") or {}).get("systemPrompt"):
             text = SYSTEM + "\n\n" + text
         result: Future = Future()

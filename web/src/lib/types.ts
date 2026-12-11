@@ -631,9 +631,20 @@ export interface PromptHelperRequest {
   // output size, the agent composes for its aspect ratio
   width?: number
   height?: number
+  // HelperStyle id steering the caption, 'random' picks one per request
+  style?: string
+}
+
+// steering text for the prompt helper; built in ones are read only
+export interface HelperStyle {
+  id: string
+  name: string
+  text: string
+  builtin: boolean
 }
 
 export type PromptHelperEvent =
+  | { type: 'style'; id: string; name: string }
   | { type: 'status'; text: string }
   | { type: 'text'; text: string }
   | { type: 'done'; prompt: string }

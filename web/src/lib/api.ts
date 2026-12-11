@@ -11,6 +11,7 @@ import type {
   GalleryAlbum,
   GalleryItem,
   PromptHelperEvent,
+  HelperStyle,
   PromptHelperRequest,
   GenParams,
   Grid,
@@ -221,6 +222,10 @@ export const api = {
   createGrid: (base: GenParams, axes: GridAxis[]) => post<Grid>('/api/grids', { base, axes }),
   deleteGrid: (id: string) => del<void>(`/api/grids/${id}`),
   promptHelper,
+  helperStyles: () => get<HelperStyle[]>('/api/prompt-helper/styles'),
+  createHelperStyle: (s: Pick<HelperStyle, 'name' | 'text'>) => post<HelperStyle>('/api/prompt-helper/styles', s),
+  updateHelperStyle: (s: Pick<HelperStyle, 'id' | 'name' | 'text'>) => put<HelperStyle>(`/api/prompt-helper/styles/${s.id}`, s),
+  deleteHelperStyle: (id: string) => del<void>(`/api/prompt-helper/styles/${id}`),
 }
 
 // streams ndjson events of one prompt helper rewrite
