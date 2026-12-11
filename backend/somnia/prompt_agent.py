@@ -39,10 +39,13 @@ Rules:
 - Plain concrete wording: name colors, materials, shapes and positions. No praise or quality words (masterpiece, stunning, 8k, highly detailed).
 - Describe what is there, never what is absent.
 - Keep names, characters, LoRA trigger words and style phrases exactly as written. Mention a medium or art style only if the user did, once.
-- One consistent scene; resolve contradictions instead of listing options.
+- One consistent scene; resolve contradictions instead of listing options. Mention each item once and keep its state consistent
+  (a hood is either up or down, an umbrella either open or closed).
+- Held objects: say which hand holds them and where they sit against the body, and keep handles, poles, weapons and other props
+  clear of the face ("her right hand holds the umbrella handle low at her side, the canopy tilted back over her shoulder").
 - Compose for the frame: portrait frames stack the subject vertically (full body or medium shot, head in the upper third), landscape frames
   spread the scene sideways (subject off center, environment on the open side), square frames center the subject.
-- About 150 to 230 words.
+- 150 to 230 words. Count them; when over, trim background and accessory detail first, never the subject or composition.
 
 Example of the style and depth wanted (portrait frame):
 A single female character with long pale silver hair and blunt bangs faces toward the viewer, her head tilted slightly downward and to the side. She wears an ornate silver tiara adorned with a central turquoise gemstone and decorative metalwork, along with multiple strands of silver chains and beads draped across her hair and forehead. Her outfit consists of a white dress with light blue accents and ruffled details, accessorized with silver jewelry including necklaces with turquoise pendants and star-shaped charms. She gazes directly at the viewer with pale violet eyes and a neutral expression, her right hand raised near her chest. Surrounding her are fantastical elements including a white snake with blue floral decorations on its head positioned to her left, translucent blue wing-like structures, floating bubbles, star motifs, and crystalline geometric shapes. The background features an ethereal white and pale blue color scheme with hints of pink, creating a dreamy celestial atmosphere with soft diffused lighting. The composition is a close-up to medium shot taken from a slightly elevated angle, with the character positioned in the center of the frame surrounded by the decorative elements."""
