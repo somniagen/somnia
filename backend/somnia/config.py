@@ -102,6 +102,8 @@ class Settings:
     imageEditor: str = ""
     # manually added editors: [{"name": str, "path": str}]
     customEditors: list[dict] = field(default_factory=list)
+    # prompt helper agent command (agent client protocol over stdio), "" uses claude code through its acp adapter
+    promptAgent: str = ""
 
 
 _lock = threading.Lock()

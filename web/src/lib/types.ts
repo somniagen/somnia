@@ -614,7 +614,27 @@ export interface Settings {
   bgModel: string
   imageEditor: string
   customEditors: { name: string; path: string }[]
+  // krea 2 prompt helper agent command (agent client protocol over stdio), '' = claude code acp adapter
+  promptAgent: string
 }
+
+export type PromptHelperMode = 'extend' | 'perfect'
+
+export interface PromptHelperRequest {
+  mode: PromptHelperMode
+  prompt: string
+  instruction?: string
+  // words the rewrite must keep verbatim (lora triggers)
+  keep?: string[]
+  // locked boilerplate sent along so it is not repeated
+  context?: string
+}
+
+export type PromptHelperEvent =
+  | { type: 'status'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'done'; prompt: string }
+  | { type: 'error'; message: string }
 
 export interface ImageEditor {
   id: string

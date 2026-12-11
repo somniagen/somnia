@@ -16,6 +16,7 @@
   import UpscaleGroup from './UpscaleGroup.svelte'
   import VariationField from './VariationField.svelte'
   import EmbeddingPicker from './EmbeddingPicker.svelte'
+  import PromptHelper from '$features/prompt/PromptHelper.svelte'
 
   const p = $derived(session.params)
   const info = $derived(session.info)
@@ -87,6 +88,7 @@
           <span class="pact">
             <SendTo from="generate" />
             {#if fam === 'illustrious'}<EmbeddingPicker family={fam} />{/if}
+            {#if fam === 'krea2'}<PromptHelper loras={p.loras} />{/if}
             {#if fam === 'anima'}
               <IconButton
                 icon="view_agenda"

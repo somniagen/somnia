@@ -77,6 +77,9 @@ PWA: `web/public/manifest.webmanifest`, `sw.js` (no fetch handler, everything go
 | POST | `/api/prompts` | `SavedPrompt` without id/timestamps | `SavedPrompt` |
 | PUT | `/api/prompts/{id}` | `SavedPrompt` | `SavedPrompt` |
 | DELETE | `/api/prompts/{id}` | | |
+| POST | `/api/prompt-helper` | `PromptHelperRequest` | `application/x-ndjson` stream of `PromptHelperEvent` (`status`, `text` chunks, then `done` with the cleaned prompt or `error`) |
+
+Prompt helper (`somnia/prompt_agent.py`): rewrites Krea 2 prompts (`extend` an idea, `perfect` an existing prompt) through an agent speaking the Agent Client Protocol (json-rpc over stdio), `Settings.promptAgent` or `npx -y @agentclientprotocol/claude-agent-acp`. One agent process, started on demand, a fresh session per request, killed after 10 idle minutes; requests are serialized. Somnia grants nothing: no fs / terminal client capabilities, every `session/request_permission` answered with a reject option (else cancelled), other agent requests get -32601, the working directory is an empty `data/prompt-agent`, and Claude Code sessions are created with `tools: []`, `settingSources: []`, `strictMcpConfig`, no MCP servers and an override system prompt when the agent supports it.
 
 ## Configs (owner: server)
 | GET | `/api/configs` | | `SavedConfig[]` (newest change first) |

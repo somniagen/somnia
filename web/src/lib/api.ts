@@ -10,6 +10,8 @@ import type {
   EditorList,
   GalleryAlbum,
   GalleryItem,
+  PromptHelperEvent,
+  PromptHelperRequest,
   GenParams,
   Grid,
   GridAxis,
@@ -218,4 +220,27 @@ export const api = {
   grid: (id: string) => get<Grid>(`/api/grids/${id}`),
   createGrid: (base: GenParams, axes: GridAxis[]) => post<Grid>('/api/grids', { base, axes }),
   deleteGrid: (id: string) => del<void>(`/api/grids/${id}`),
+  promptHelper,
+}
+
+// streams ndjson events of one prompt helper rewrite
+async function promptHelper(body: PromptHelperRequest, onEvent: (e: PromptHelperEvent) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch('/api/prompt-helper', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal })
+  if (!res.ok || !res.body) {
+    if (res.status === 401) auth.lock()
+    throw new ApiError(res.status, res.statusText)
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buf = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += value
+    let nl: number
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim()
+      buf = buf.slice(nl + 1)
+      if (line) onEvent(JSON.parse(line) as PromptHelperEvent)
+    }
+  }
 }

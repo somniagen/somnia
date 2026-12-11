@@ -19,6 +19,7 @@
   let denied = $state(false)
   let token = $state('')
   let hfToken = $state('')
+  let agentCmd = $state('')
   let qrFor = $state(0)
   let qr = $state('')
 
@@ -31,6 +32,7 @@
       s = await api.settings()
       token = s.civitaiToken
       hfToken = s.hfToken
+      agentCmd = s.promptAgent
       net = await api.net()
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -67,6 +69,10 @@
   function saveHfToken() {
     if (!s || hfToken === s.hfToken) return
     save({ hfToken })
+  }
+  function saveAgent() {
+    if (!s || agentCmd.trim() === s.promptAgent) return
+    save({ promptAgent: agentCmd.trim() })
   }
   function setRoot(i: number, v: string) {
     if (!s) return
@@ -497,6 +503,19 @@
             <Field label="Access token" info="Only needed for gated repos. Create a read token in your Hugging Face account settings and accept the repo license there.">
               {#snippet children(id)}
                 <TextInput {id} type="password" autocomplete="off" bind:value={hfToken} disabled={readonly} onchange={saveHfToken} />
+              {/snippet}
+            </Field>
+          </div>
+        </Card>
+
+        <Card title="Prompt helper" icon="auto_fix_high">
+          <div class="stack" data-find="krea prompt helper agent acp claude code codex gemini">
+            <Field
+              label="Agent command"
+              info="Krea 2 prompt helper. Any agent that speaks the Agent Client Protocol over stdio, empty uses Claude Code through its ACP adapter (needs Node and a Claude login). The agent gets no tools, files, terminal, MCP servers or settings, and every permission it asks for is refused."
+            >
+              {#snippet children(id)}
+                <TextInput {id} autocomplete="off" placeholder="npx -y @agentclientprotocol/claude-agent-acp" bind:value={agentCmd} disabled={readonly} onchange={saveAgent} />
               {/snippet}
             </Field>
           </div>
