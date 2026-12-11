@@ -64,11 +64,16 @@
       .catch(() => {})
   })
 
+  // civitai pages repeat images now and then, a repeated id breaks the keyed grid
+  function unique(list: CivitaiImage[], seen = new Set<number>()) {
+    return list.filter((i) => !seen.has(i.id) && !!seen.add(i.id))
+  }
+
   async function loadImages(reset: boolean) {
     const v = version
     if (!v || imgLoading) return
     if (reset) {
-      images = v.images
+      images = unique(v.images)
       imgCursor = null
     }
     imgLoading = true
@@ -76,8 +81,7 @@
     try {
       const r = await api.civitaiImages(vid, reset ? undefined : (imgCursor ?? undefined))
       if (vid !== version?.id) return
-      const have = new Set(reset ? [] : images.map((i) => i.id))
-      images = reset ? r.items : [...images, ...r.items.filter((i) => !have.has(i.id))]
+      images = reset ? unique(r.items) : [...images, ...unique(r.items, new Set(images.map((i) => i.id)))]
       imgCursor = r.nextCursor
     } catch {
     } finally {

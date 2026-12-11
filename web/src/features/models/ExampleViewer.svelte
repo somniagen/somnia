@@ -16,8 +16,15 @@
   let parsed = $state<CivitaiExampleParams | null>(null)
   let loading = $state(false)
   let negOpen = $state(false)
-  // id of the example whose full size image finished loading
-  let loaded = $state(0)
+  // ids whose full size image finished loading; a set, so a late load of the image left behind cannot hide the current one
+  let loaded = $state<Record<number, boolean>>({})
+  // ids whose full size image failed, the preview is shown sharp instead
+  let failed = $state<Record<number, boolean>>({})
+
+  // a cached image can finish before the load handler is attached
+  function ready(node: HTMLImageElement, id: number) {
+    if (node.complete && node.naturalWidth) loaded[id] = true
+  }
   let busy = $state<Record<number, boolean>>({})
 
   const img = $derived(images[index] as CivitaiImage | undefined)
@@ -145,8 +152,20 @@
         {#if img.type === 'video'}
           <video src={img.url} controls loop autoplay muted playsinline></video>
         {:else}
-          <img class="ph" src={thumbUrl(img.url, 450)} alt="" style="aspect-ratio: {img.width} / {img.height}" />
-          <img class="hi" class:on={loaded === img.id} src={img.url} alt="" style="aspect-ratio: {img.width} / {img.height}" onload={() => (loaded = img!.id)} />
+          <img class="ph" class:sharp={failed[img.id]} src={thumbUrl(img.url, 450)} alt="" style="aspect-ratio: {img.width} / {img.height}" />
+          {#key img.id}
+            {@const id = img.id}
+            <img
+              class="hi"
+              class:on={loaded[id]}
+              src={img.url}
+              alt=""
+              style="aspect-ratio: {img.width} / {img.height}"
+              use:ready={id}
+              onload={() => (loaded[id] = true)}
+              onerror={() => (failed[id] = true)}
+            />
+          {/key}
         {/if}
         <div class="nav">
           <IconButton icon="chevron_left" label="Previous" variant="default" disabled={index <= 0} onclick={() => step(-1)} />
@@ -266,6 +285,9 @@
   .ph {
     width: 100%;
     filter: blur(6px);
+  }
+  .ph.sharp {
+    filter: none;
   }
   .hi {
     opacity: 0;
