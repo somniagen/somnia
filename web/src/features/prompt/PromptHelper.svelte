@@ -218,7 +218,7 @@
           </Button>
         {/snippet}
       </Menu>
-      <InfoTip text="Steers the look of the caption: built in styles or your own. Random picks one each time you rewrite. In a style, {a|b|c} picks one option per rewrite." />
+      <InfoTip text={'Steers the look of the caption: built in styles or your own. Random picks one each time you rewrite. In a style, {a|b|c} picks one option per rewrite.'} />
       {#if usedStyle && styleId === 'random'}<span class="used">{usedStyle}</span>{/if}
     </div>
     <TextInput class="req" bind:value={instruction} placeholder="Extra request, e.g. make it night" disabled={running} onenter={run} />
