@@ -211,6 +211,38 @@ def anima_defaults() -> dict:
     return d
 
 
+def krea2_defaults() -> dict:
+    model = _pick("checkpoint", ["krea2_turbo", "krea2-turbo", "krea-2-turbo", "krea2"], "krea2") or _pick_family("checkpoint", "krea2")
+    te = _pick("text_encoder", ["qwen3vl_4b", "qwen3-vl-4b"], "krea2") or _pick_family("text_encoder", "krea2")
+    vae = _pick("vae", ["qwen_image_vae", "qwen-image-vae", "qwen_image", "wan_2.1_vae", "wan2.1"])
+    d = illustrious_defaults()
+    d.update(
+        {
+            "family": "krea2",
+            "model": model,
+            "vae": vae or None,
+            "textEncoder": te or None,
+            # turbo is distilled to 8 euler steps without guidance; raw wants ~50 steps at cfg 4.5
+            "prompt": "",
+            "negative": "",
+            "width": 1024,
+            "height": 1536,
+            "steps": 8,
+            "cfg": 1.0,
+            "sampler": "euler",
+            "scheduler": "simple",
+            "clipSkip": 1,
+            "rng": None,
+            "stepCache": 0,
+            "guidanceInterval": False,
+        }
+    )
+    d["secondPass"] = dict(d["secondPass"], steps=8, denoise=0.4)
+    d["detailers"] = [dict(x, steps=8) for x in d["detailers"]]
+    d["upscale"] = dict(d["upscale"], tiled=dict(d["upscale"]["tiled"], steps=8))
+    return d
+
+
 def _anima_lists() -> tuple[list[str], list[str]]:
     try:
         from .engine.anima import AnimaEngine
@@ -236,6 +268,13 @@ def presets() -> dict:
             "anima": {
                 "family": "anima",
                 "defaults": anima_defaults(),
+                "samplers": a_s,
+                "schedulers": a_sch,
+                "resolutions": res,
+            },
+            "krea2": {
+                "family": "krea2",
+                "defaults": krea2_defaults(),
                 "samplers": a_s,
                 "schedulers": a_sch,
                 "resolutions": res,

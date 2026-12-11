@@ -391,6 +391,7 @@ def a1111_text(p: dict, seed: int) -> str:
         ("VAE", p.get("vae")),
         ("Text encoder", p.get("textEncoder")),
         ("Clip skip", p.get("clipSkip")),
+        ("Model family", p.get("family") if p.get("family") not in (None, "illustrious") else None),
     ]
     if p.get("rng") in ("gpu", "cpu"):
         kv.append(("RNG", p["rng"].upper()))
@@ -427,6 +428,11 @@ def a1111_text(p: dict, seed: int) -> str:
     sp = p.get("secondPass") or {}
     if sp.get("enabled"):
         kv += [("Hires upscale", sp.get("scale")), ("Hires steps", sp.get("steps")), ("Hires upscaler", sp.get("upscaler") or "latent"), ("Denoising strength", sp.get("denoise"))]
+        kv += [("Hires checkpoint", sp.get("model")), ("Hires sampler", sp.get("sampler")), ("Hires schedule type", sp.get("scheduler")), ("Hires CFG Scale", sp.get("cfg"))]
+        if sp.get("prompt"):
+            kv.append(("Hires prompt", json.dumps(sp["prompt"])))
+        if sp.get("loras"):
+            kv.append(("Hires loras", json.dumps("; ".join(f"{l.get('id')}={l.get('weight')}" for l in sp["loras"]))))
     up = p.get("upscale") or {}
     if up.get("enabled"):
         kv += [("Upscale", up.get("scale")), ("Upscaler", up.get("upscaler"))]

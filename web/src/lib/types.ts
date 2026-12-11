@@ -1,4 +1,4 @@
-export type Family = 'illustrious' | 'anima'
+export type Family = 'illustrious' | 'anima' | 'krea2'
 
 export type ModelKind = 'checkpoint' | 'lora' | 'vae' | 'text_encoder' | 'upscaler' | 'detector' | 'embedding'
 
@@ -17,6 +17,12 @@ export interface SecondPass {
   sampler: string | null
   scheduler: string | null
   model: string | null
+  // refine on another family (e.g. an anima base refined by krea2), missing = same family
+  family?: Family | null
+  // the refiner's own prompt / negative / loras when the family differs, missing = main prompt, empty, none
+  prompt?: string | null
+  negative?: string | null
+  loras?: LoraRef[] | null
 }
 
 export interface DetailerPass {

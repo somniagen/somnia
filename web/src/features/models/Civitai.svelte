@@ -19,7 +19,7 @@
   })()
   let q = $state('')
   let types = $state<string>(saved.types ?? 'LORA')
-  let base = $state<string>(saved.base ?? (session.family === 'anima' ? 'Anima' : 'Illustrious'))
+  let base = $state<string>(saved.base ?? ({ anima: 'Anima', krea2: 'Krea 2', illustrious: 'Illustrious' }[session.family] ?? 'Illustrious'))
   let sort = $state<NonNullable<CivitaiSearchQuery['sort']>>(saved.sort ?? 'Relevance')
   let period = $state<NonNullable<CivitaiSearchQuery['period']>>(saved.period ?? 'AllTime')
   $effect(() => {
@@ -119,6 +119,7 @@
     { value: '', label: 'Any base' },
     { value: 'Illustrious', label: 'Illustrious' },
     { value: 'Anima', label: 'Anima' },
+    { value: 'Krea 2', label: 'Krea 2' },
     { value: 'NoobAI', label: 'NoobAI' },
     { value: 'Pony', label: 'Pony' },
     { value: 'SDXL 1.0', label: 'SDXL' },

@@ -30,6 +30,7 @@
   const families: { value: Family; label: string }[] = [
     { value: 'illustrious', label: 'Illustrious' },
     { value: 'anima', label: 'Anima' },
+    { value: 'krea2', label: 'Krea 2' },
   ]
 
   function loadPrompt(s: SavedPrompt) {
@@ -120,7 +121,7 @@
 
     <LoraPicker family={fam} bind:loras={p.loras} />
 
-    <AspectPicker bind:width={p.width} bind:height={p.height} ratios={ratios} step={fam === 'anima' ? 16 : 64} min={fam === 'anima' ? 256 : 512} />
+    <AspectPicker bind:width={p.width} bind:height={p.height} ratios={ratios} step={fam === 'illustrious' ? 64 : 16} min={fam === 'illustrious' ? 512 : 256} />
 
     <Field label="Steps" info="More steps refine details but take longer.">
       {#snippet children()}<Slider bind:value={p.steps} min={1} max={80} step={1} defaultValue={info.defaults.steps} zones={stepZones} />{/snippet}

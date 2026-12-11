@@ -21,7 +21,7 @@
   {:else}
     <div class="col">
       <div class="bar">
-        <Segmented items={['illustrious', 'anima']} bind:value={() => session.family, (v: Family) => session.setFamily(v)} size="sm" />
+        <Segmented items={['illustrious', 'anima', 'krea2']} bind:value={() => session.family, (v: Family) => session.setFamily(v)} size="sm" />
         <Select items={loraItems} bind:value={lora} placeholder="Add lora" />
       </div>
       <PromptEditor

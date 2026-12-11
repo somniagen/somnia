@@ -94,6 +94,8 @@ class Engine(ABC):
     # pixels per latent cell and the pixel multiple sizes must snap to
     latent_scale: int = 8
     size_multiple: int = 8
+    # engines naming the same latent space can hand latents to each other (anima and krea 2 share wan 2.1's)
+    latent_space: str = ""
     last_latents: Any = None
 
     @abstractmethod

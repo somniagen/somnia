@@ -36,6 +36,7 @@
   const families = [
     { value: 'illustrious' as const, label: 'Illustrious' },
     { value: 'anima' as const, label: 'Anima' },
+    { value: 'krea2' as const, label: 'Krea 2' },
   ]
 
   // the part of the image the sampler actually sees (matches backend masked_inpaint)

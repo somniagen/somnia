@@ -120,6 +120,7 @@
           { value: 'all', label: 'All families' },
           { value: 'illustrious', label: 'Illustrious' },
           { value: 'anima', label: 'Anima' },
+          { value: 'krea2', label: 'Krea 2' },
         ]}
         bind:value={fam}
       />

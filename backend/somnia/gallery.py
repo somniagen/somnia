@@ -113,10 +113,12 @@ _SAMPLER_FIT = {
               "uni_pc": "dpmpp_2m", "heun": "euler", "ddim": "euler", "lcm": "euler"},
     "illustrious": {"er_sde": "dpmpp_2m_sde"},
 }
+_SAMPLER_FIT["krea2"] = _SAMPLER_FIT["anima"]
 _SCHED_FIT = {
     "anima": {"karras": "beta", "exponential": "beta", "ays": "beta57"},
     "illustrious": {"beta57": "beta", "linear_quadratic": "normal"},
 }
+_SCHED_FIT["krea2"] = _SCHED_FIT["anima"]
 
 
 def _sampler(name: str) -> tuple[str | None, str | None]:
@@ -143,7 +145,7 @@ def _scheduler(name: str) -> str | None:
 
 def _family_lists(fam: str) -> tuple[list[str], list[str]]:
     try:
-        if fam == "anima":
+        if fam in ("anima", "krea2"):
             from .engine.anima.sampling import SAMPLERS, SCHEDULERS
         else:
             from .engine.ksampling import SAMPLERS, SCHEDULERS
@@ -172,6 +174,8 @@ def _fit_sampling(p: dict) -> dict:
     fit(p, False)
     if isinstance(p.get("secondPass"), dict):
         fit(p["secondPass"], True)
+    if fam == "krea2" and isinstance(p.get("cfg"), (int, float)) and p["cfg"] < 1:
+        p["cfg"] = 1.0
     return p
 
 
@@ -179,8 +183,14 @@ def _stem(name: str) -> str:
     return re.sub(r"\.(safetensors|ckpt|pt|pth|gguf|bin)$", "", re.split(r"[\\/]", name.strip())[-1], flags=re.I).lower()
 
 
+def _loose(name: str) -> str:
+    return re.sub(r"[-_ .]+", "_", _stem(name))
+
+
 def _local_model(name: str, kind: str) -> dict | None:
     # matches a file name from another ui against local models of a kind
+    if name.split(":", 1)[0] == kind:
+        name = name.split(":", 1)[1]
     want = _stem(name)
     if not want:
         return None
@@ -196,15 +206,21 @@ def _local_model(name: str, kind: str) -> dict | None:
     for m in items:
         if _stem(m.get("name") or "") == want:
             return m
+    loose = _loose(name)
+    for m in items:
+        if _loose(m["id"].split(":", 1)[-1]) == loose:
+            return m
     return None
 
 
-def _apply_model(p: dict, name: str | None, unet: bool = False, anima: bool = False) -> dict:
+def _apply_model(p: dict, name: str | None, unet: bool = False, anima: bool = False, family: str | None = None) -> dict:
     # rebases on the matched model's family defaults, keeping the prompts parsed so far
     m = _local_model(name, "checkpoint") if name else None
     low = (name or "").lower()
     guess = anima or ("anima" in low and (unet or bool(re.search(r"anima[-_ ]?(\d|preview|base)", low))))
-    fam = (m or {}).get("family") or ("anima" if guess else p["family"])
+    if family is None and re.search(r"krea[-_ ]?2", low):
+        family = "krea2"
+    fam = (m or {}).get("family") or family or ("anima" if guess else p["family"])
     if fam != p["family"]:
         keep = {k: p[k] for k in ("prompt", "negative", "loras") if k in p}
         p = {**_base_defaults(fam), **keep, "family": fam}
@@ -312,8 +328,10 @@ def params_from_a1111(prompt: str, negative: str, kv: dict[str, str]) -> dict:
     p["negative"] = negative
     model = kv.get("Model") or ""
     ours = model.startswith("checkpoint:")
-    if model:
-        p = _apply_model(p, model)
+    named = kv.get("Model family", "").strip().lower()
+    named = named if named in ("illustrious", "anima", "krea2") else None
+    if model or named:
+        p = _apply_model(p, model or None, family=named)
     if loras:
         p["loras"] = loras
     steps = _num(kv.get("Steps"), int)
@@ -383,6 +401,12 @@ def params_from_a1111(prompt: str, negative: str, kv: dict[str, str]) -> dict:
         if kv.get("Hires checkpoint") and kv["Hires checkpoint"] != "Use same checkpoint":
             m = _local_model(kv["Hires checkpoint"], "checkpoint")
             sp["model"] = m["id"] if m else None
+            if m and m.get("family") and m["family"] != p["family"]:
+                sp["family"] = m["family"]
+        if kv.get("Hires prompt"):
+            sp["prompt"] = kv["Hires prompt"]
+        if kv.get("Hires loras"):
+            sp["loras"] = [lo for lo in (_lora(a, _num(b) or 1.0) for a, _, b in (x.strip().rpartition("=") for x in kv["Hires loras"].split(";")) if a) if lo]
         p["secondPass"] = sp
 
     dets = []
@@ -616,9 +640,11 @@ def parse_comfy(graph: dict) -> dict | None:
             unet = "unet_name" in ni
             model_name = str(value(ni.get("ckpt_name", ni.get("unet_name"))))
             break
-    # anima pairs its unet with a qwen text encoder
-    qwen = any("qwen" in str(value(n.get("inputs", {}).get("clip_name", ""))).lower() for n in nodes.values())
-    p = _apply_model(_base_defaults("illustrious"), model_name, unet, anima=qwen)
+    # anima pairs its unet with a qwen text encoder, krea 2 with qwen3-vl loaded as clip type krea2
+    clips = [(str(value(n.get("inputs", {}).get("clip_name", ""))).lower(), str(value(n.get("inputs", {}).get("type", ""))).lower()) for n in nodes.values()]
+    krea = any(t == "krea2" for _, t in clips)
+    qwen = any("qwen" in c and "qwen3vl" not in c and "qwen3-vl" not in c for c, _ in clips)
+    p = _apply_model(_base_defaults("illustrious"), model_name, unet, anima=qwen and not krea, family="krea2" if krea else None)
     p["prompt"] = text(ins.get("positive")).strip()
     p["negative"] = text(ins.get("negative")).strip()
     if loras:

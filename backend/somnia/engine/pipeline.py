@@ -21,6 +21,22 @@ _lock = threading.RLock()
 _engines: dict[str, Engine] = {}
 
 
+def engine_class(family: str) -> type[Engine]:
+    if family == "illustrious":
+        from .illustrious import IllustriousEngine
+
+        return IllustriousEngine
+    if family == "anima":
+        from .anima import AnimaEngine
+
+        return AnimaEngine
+    if family == "krea2":
+        from .krea2 import Krea2Engine
+
+        return Krea2Engine
+    raise ValueError(f"unknown family: {family}")
+
+
 def get_engine(family: str) -> Engine:
     with _lock:
         for f in list(_engines):
@@ -30,16 +46,7 @@ def get_engine(family: str) -> Engine:
                 mem.flush()
         e = _engines.get(family)
         if e is None:
-            if family == "illustrious":
-                from .illustrious import IllustriousEngine
-
-                e = IllustriousEngine()
-            elif family == "anima":
-                from .anima import AnimaEngine
-
-                e = AnimaEngine()
-            else:
-                raise ValueError(f"unknown family: {family}")
+            e = engine_class(family)()
             _engines[family] = e
         return e
 
@@ -262,7 +269,53 @@ def _a1111_steps(steps: int, denoise: float) -> int:
     return min(steps, int(min(denoise, 0.999) * steps) + 1)
 
 
-def _second_pass(engine: Engine, req: SampleRequest, sp: dict, images: list[Image.Image], latents, seed: int, ctx: RunContext):
+def model_family(model_id: str | None) -> str | None:
+    if not model_id:
+        return None
+    try:
+        from .. import models
+
+        return (models.get(model_id) or {}).get("family")
+    except Exception:
+        return None
+
+
+def refiner_family(p: dict) -> str:
+    # the family a second pass runs on: its own model's, the main one unless told otherwise
+    sp = p.get("secondPass") or {}
+    fam = p.get("family") or "illustrious"
+    return sp.get("family") or model_family(sp.get("model")) or fam
+
+
+def _refiner_request(req: SampleRequest, sp: dict, family: str) -> SampleRequest:
+    """the base request moved onto another family: its own prompt, loras, encoders and sampling, family specific
+    extras off. the refiner reencodes the prompt with its own text encoder and works on the decoded pixels
+    (or the latents when both families share a latent space)"""
+    from .. import presets
+
+    d = presets.presets()["families"][family]["defaults"]
+    e = engine_class(family)()
+    samplers, scheds = e.samplers(), e.schedulers()
+    return replace(
+        req,
+        model=sp.get("model") or d["model"],
+        prompt=sp.get("prompt") or req.prompt,
+        negative=sp.get("negative") or "",
+        loras=[(l["id"], float(l.get("weight", 1.0))) for l in sp.get("loras") or [] if l.get("id")],
+        vae=sp.get("vae") or d.get("vae"),
+        text_encoder=sp.get("textEncoder") or d.get("textEncoder"),
+        cfg=float(sp["cfg"]) if sp.get("cfg") is not None else float(d["cfg"]),
+        sampler=sp.get("sampler") if sp.get("sampler") in samplers else d["sampler"],
+        scheduler=sp.get("scheduler") if sp.get("scheduler") in scheds else d["scheduler"],
+        clip_skip=int(d.get("clipSkip") or 1),
+        pag_scale=0.0, cfg_rescale=0.0, step_cache=0, cfg_cache=0, guidance_interval=False, nag_scale=0.0,
+        freeu=False, apg=False, detail=0.0, layer_skip=False, vae_2x=False, variation_seed=None,
+        variation_strength=0.0, rng="", ensd=0,
+    )
+
+
+def _second_pass(engine: Engine, req: SampleRequest, sp: dict, images: list[Image.Image], latents, seed: int, ctx: RunContext, cross: bool = False):
+    # cross: req is already the refiner's request (_refiner_request) and engine the refiner's
     uid = sp.get("upscaler")
     mode = _latent_mode(uid)
     scale = float(sp.get("scale", 1.5))
@@ -278,16 +331,16 @@ def _second_pass(engine: Engine, req: SampleRequest, sp: dict, images: list[Imag
         tag = f" {i + 1}/{n}" if n > 1 else ""
         r = replace(
             req,
-            model=sp.get("model") or req.model,
+            model=req.model if cross else sp.get("model") or req.model,
             init_images=None,
             init_latents=None,
             mask=None,
             denoise=denoise,
             steps=steps,
             schedule_steps=total,
-            cfg=float(sp["cfg"]) if sp.get("cfg") is not None else req.cfg,
-            sampler=sp.get("sampler") or req.sampler,
-            scheduler=sp.get("scheduler") or req.scheduler,
+            cfg=req.cfg if cross or sp.get("cfg") is None else float(sp["cfg"]),
+            sampler=req.sampler if cross else sp.get("sampler") or req.sampler,
+            scheduler=req.scheduler if cross else sp.get("scheduler") or req.scheduler,
             batch_size=1,
             seed=seed + i,
             phase="second",
@@ -313,7 +366,7 @@ def _second_pass(engine: Engine, req: SampleRequest, sp: dict, images: list[Imag
             if up is not None:
                 passes.release()
             r = replace(r, init_images=[big], width=big.width, height=big.height)
-        out.append(engine.sample(r, _labeled(ctx, "Second pass" + tag))[0])
+        out.append(engine.sample(r, _labeled(ctx, ("Refining" if cross else "Second pass") + tag))[0])
         mem.flush()
     return out
 
@@ -407,6 +460,9 @@ def run(params: dict, ctx: RunContext) -> list[Image.Image]:
     family = p.get("family") or "illustrious"
     engine = get_engine(family)
     req = _base_request(p, seed)
+    sp = p.get("secondPass") or {}
+    ref = refiner_family(p) if sp.get("enabled") else family
+    cross = ref != family
     optim.apply()
     try:
         from .illustrious import cap_vram
@@ -415,13 +471,14 @@ def run(params: dict, ctx: RunContext) -> list[Image.Image]:
     except Exception:
         pass
     try:
-        sp = p.get("secondPass") or {}
         init = p.get("init") or {}
         latent_sp = (
             sp.get("enabled")
             and _latent_mode(sp.get("upscaler"))
             and engine.supports_latents
             and not init.get("maskId")
+            # latents only cross families that share a latent space (anima and krea 2)
+            and (not cross or (engine.latent_space and engine.latent_space == engine_class(ref).latent_space))
         )
         latents = None
         if latent_sp:
@@ -435,7 +492,14 @@ def run(params: dict, ctx: RunContext) -> list[Image.Image]:
         ctx.check()
 
         if sp.get("enabled"):
-            images = _second_pass(engine, req, sp, images, latents, seed, ctx)
+            if cross:
+                rengine = get_engine(ref)
+                images = _second_pass(rengine, _refiner_request(req, sp, ref), sp, images, latents, seed, ctx, cross=True)
+                # detailers and tiled refine run on the main family again
+                engine = get_engine(family) if any(d.get("enabled") for d in p.get("detailers") or []) or (
+                    (p.get("upscale") or {}).get("enabled") and ((p.get("upscale") or {}).get("tiled") or {}).get("enabled")) else rengine
+            else:
+                images = _second_pass(engine, req, sp, images, latents, seed, ctx)
             latents = None
 
         dets = [d for d in p.get("detailers") or [] if d.get("enabled") and d.get("detector")]
@@ -509,7 +573,9 @@ def run(params: dict, ctx: RunContext) -> list[Image.Image]:
         raise RuntimeError("out of VRAM (close other GPU apps, lower resolution or enable lowVram)") from e
     finally:
         if not settings().keepModelsLoaded:
-            engine.unload()
+            with _lock:
+                for f in list(_engines):
+                    _engines.pop(f).unload()
             passes.unload()
             detailer.unload()
             previews.unload()

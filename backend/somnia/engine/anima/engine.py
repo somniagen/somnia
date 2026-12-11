@@ -65,7 +65,8 @@ def _dit_config(sd: dict[str, torch.Tensor]) -> dict:
 
 def _te_prefix(keys) -> str | None:
     for p in TE_PREFIXES:
-        if f"{p}model.layers.0.self_attn.q_norm.weight" in keys:
+        # qwen3 0.6b has 28 layers, the larger qwen3(-vl) encoders share its key names
+        if f"{p}model.layers.0.self_attn.q_norm.weight" in keys and f"{p}model.layers.30.mlp.up_proj.weight" not in keys:
             return p
     return None
 
@@ -185,6 +186,7 @@ class AnimaEngine(Engine):
     supports_latents = True
     latent_scale = 8
     size_multiple = 16
+    latent_space = "wan21"
 
     def __init__(self, device: str | None = None):
         self.device = torch.device(device) if device else devices.get()

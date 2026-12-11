@@ -30,7 +30,7 @@ _models: dict[str, dict] | None = None
 _paths: dict[str, Path] = {}
 _cache: dict | None = None
 _cache_dirty = False
-_CACHE_V = 2
+_CACHE_V = 3
 
 
 def _load_cache() -> dict:
@@ -69,6 +69,8 @@ def read_header(path: Path) -> dict | None:
 
 _SDXL_LORA_UNET = re.compile(r"lora_unet_(input_blocks|middle_block|output_blocks)_")
 _SDXL_LORA_DIFFUSERS = re.compile(r"lora_unet_(down_blocks|up_blocks|mid_block)_")
+# krea 2 (comfy and diffusers module names); checked before anima, whose loose block keys it shares
+_KREA2_KEYS = ("txtfusion", "text_fusion", "attn.wq.", "attn_wq.", "attn.to_gate", "attn_to_gate")
 _ANIMA_KEYS = ("llm_adapter", "diffusion_model.blocks", "lora_unet_blocks_", "net.blocks.", "transformer.blocks.")
 
 
@@ -86,6 +88,11 @@ def _family_from_header(h: dict, kind: str) -> str | None:
     if not keys:
         return None
     sample = keys[:4000]
+    meta = h.get("__metadata__") if isinstance(h.get("__metadata__"), dict) else {}
+    if "krea" in str(meta.get("ss_network_args", "")).lower() or "krea" in str(meta.get("ss_base_model_version", "")).lower():
+        return "krea2"
+    if any(any(a in k for a in _KREA2_KEYS) for k in sample):
+        return "krea2"
     if any(any(a in k for a in _ANIMA_KEYS) for k in sample):
         return "anima"
     if any("llm_adapter" in k for k in keys):
@@ -122,8 +129,12 @@ _QWEN3_TE = tuple(
 
 
 def _te_family(h: dict) -> str | None:
-    # anima's qwen3 0.6b; qwen3 vl and other llms nest their layers under other prefixes
-    if any(k in h for k in _QWEN3_TE):
+    # anima's qwen3 0.6b (28 layers, 1024 wide), krea 2's qwen3-vl 4b (36 layers, 2560 wide)
+    emb = next((v for k, v in h.items() if k.endswith("embed_tokens.weight") and isinstance(v, dict)), None)
+    width = (emb.get("shape") or [0, 0])[-1] if emb else 0
+    if width == 2560 and any(k.endswith("layers.35.mlp.up_proj.weight") for k in h):
+        return "krea2"
+    if any(k in h for k in _QWEN3_TE) and width in (0, 1024):
         return "anima"
     return None
 
@@ -132,6 +143,8 @@ def _family_from_base(base: str | None) -> str | None:
     if not base:
         return None
     b = base.lower()
+    if "krea" in b:
+        return "krea2"
     if "anima" in b:
         return "anima"
     if "illustrious" in b or "noobai" in b or "pony" in b or "sdxl" in b:

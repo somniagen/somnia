@@ -12,6 +12,7 @@ ASSETS_DIR = DATA_DIR / "assets"
 HF_CACHE = DATA_DIR / "hf"
 STATE_FILE = DATA_DIR / "assets.json"
 
+FAMILY_NAMES = {"illustrious": "Illustrious", "anima": "Anima", "krea2": "Krea 2"}
 GROUPS = ["base", "encoder", "preview", "detector", "upscaler", "bgremove"]
 
 
@@ -51,6 +52,29 @@ MANIFEST: list[dict] = [
         "needs": ["anima_te", "anima_vae"],
     },
     {
+        "id": "krea2_turbo",
+        "name": "Krea 2 Turbo (fp8)",
+        "group": "base",
+        "kind": "checkpoint",
+        "family": "krea2",
+        "files": [_hf("Comfy-Org/Krea-2", "diffusion_models/krea2_turbo_fp8_scaled.safetensors", 13141730784, "checkpoint")],
+        "page": "https://huggingface.co/krea/Krea-2-Turbo",
+        "license": "Krea 2 Community License",
+        "match": ["krea2_turbo", "krea-2-turbo", "krea2-turbo"],
+        "needs": ["krea2_te", "anima_vae"],
+        "optional": True,
+    },
+    {
+        "id": "krea2_te",
+        "name": "Qwen3-VL 4B text encoder (fp8)",
+        "group": "encoder",
+        "kind": "text_encoder",
+        "family": "krea2",
+        "files": [_hf("Comfy-Org/Krea-2", "text_encoders/qwen3vl_4b_fp8_scaled.safetensors", 5242467968, "text_encoder")],
+        "page": "https://huggingface.co/Comfy-Org/Krea-2",
+        "license": "Apache 2.0",
+    },
+    {
         "id": "anima_te",
         "name": "Qwen3 0.6B text encoder",
         "group": "encoder",
@@ -66,6 +90,7 @@ MANIFEST: list[dict] = [
         "group": "encoder",
         "kind": "vae",
         "family": "anima",
+        "families": ["anima", "krea2"],
         "files": [_hf("circlestone-labs/Anima", "split_files/vae/qwen_image_vae.safetensors", 253806246, "vae")],
         "page": "https://huggingface.co/circlestone-labs/Anima",
         "license": "Apache 2.0",
@@ -317,12 +342,12 @@ def report() -> dict:
     skip = skipped()
     bg = settings().bgModel if settings().bgModel in BG else "toonout"
     out = []
-    pending_anima = False
+    pending = set()
     for e in MANIFEST:
         have = installed(e["id"], items)
         dls = [d for d in _dl_for(e) if not (have and d["status"] == "done")]
-        if e["id"] == "anima_29b" and any(d["status"] in downloads.ACTIVE for d in dls):
-            pending_anima = True
+        if e["group"] == "base" and any(d["status"] in downloads.ACTIVE for d in dls):
+            pending.add(e.get("family"))
         out.append((e, have, dls))
     res = []
     for e, have, dls in out:
@@ -334,7 +359,9 @@ def report() -> dict:
             if "illustrious" not in fams and ckpts:
                 tier = "optional"
         elif e["group"] == "encoder":
-            tier, reason = ("required", "Needed by Anima") if "anima" in fams or pending_anima else ("optional", "Needed by Anima")
+            users = e.get("families") or [e.get("family")]
+            reason = "Needed by " + " and ".join(FAMILY_NAMES.get(f, f) for f in users)
+            tier = "required" if set(users) & (fams | pending) else "optional"
         elif e["group"] == "preview":
             reason = "Live previews"
             if e.get("family") not in fams and ckpts:
