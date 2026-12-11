@@ -47,10 +47,13 @@
       { from: pp ? 2.5 : fam === 'anima' ? 7 : 9.5, tone: 'warn', hint: pp ? 'Too high for CFG++' : 'Burns colors' },
     ]
   })
-  const stepZones = $derived.by((): SliderZone[] => [
-    ...(p?.sampler === 'lcm' ? [] : [{ to: 11, tone: 'warn' as const, hint: 'Undercooked' }]),
-    { from: 51, tone: 'muted', hint: 'Little gain' },
-  ])
+  // distilled checkpoints (krea 2 turbo, lightning, dmd...) are made for a handful of steps
+  const distilled = $derived(p?.sampler === 'lcm' || /turbo|lightning|hyper|lcm|dmd/i.test(p?.model ?? ''))
+  const stepZones = $derived.by((): SliderZone[] =>
+    distilled
+      ? [{ to: 3, tone: 'warn', hint: 'Undercooked' }, { from: 17, tone: 'muted', hint: 'Little gain' }]
+      : [{ to: 11, tone: 'warn', hint: 'Undercooked' }, { from: 51, tone: 'muted', hint: 'Little gain' }],
+  )
 </script>
 
 {#if p && info}
