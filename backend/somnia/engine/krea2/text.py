@@ -4,6 +4,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ..base import poll
 from ..anima.text import TOK_DIR, _escape, _unescape, token_weights
 from .dit import QLinear
 
@@ -100,6 +101,7 @@ class Qwen3VLText(nn.Module):
         cos, sin = emb.cos(), emb.sin()
         taps = []
         for i, layer in enumerate(self.layers):
+            poll()
             if i in TAPS:
                 taps.append(x)
             x = layer(x, cos, sin)

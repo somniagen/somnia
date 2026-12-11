@@ -15,7 +15,7 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from . import config, presets, store
-from .engine.base import Cancelled, RunContext
+from .engine.base import Cancelled, RunContext, set_probe
 from .hub import hub
 
 _cond = threading.Condition()
@@ -366,7 +366,11 @@ def _run_job(job: dict) -> None:
         preview_every=config.settings().previewEvery,
         wants_preview=lambda: bool(hub.clients),
     )
-    images = pipeline.run(copy.deepcopy(p), ctx)
+    set_probe(ctx.is_cancelled)
+    try:
+        images = pipeline.run(copy.deepcopy(p), ctx)
+    finally:
+        set_probe(None)
     ctx.check()
     progress("save", 1, 1, None)
     took = store.now_ms() - (job.get("startedAt") or store.now_ms())

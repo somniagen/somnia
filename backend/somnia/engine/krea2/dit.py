@@ -6,6 +6,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ..base import poll
+
 # krea 2 single stream mmdit, module names follow the comfy checkpoints so state dicts load as is
 
 
@@ -234,8 +236,17 @@ class Krea2DiT(nn.Module):
         if mask is not None and not bool(mask.all()):
             keep = torch.cat([mask, mask.new_ones(b, seq.shape[1] - L)], dim=1)
             am = keep[:, None, None, :]
+        lag = []
         for blk in self.blocks:
+            poll()
             seq = blk(seq, vec, rope, am)
+            if seq.is_cuda:
+                # python stays at most two blocks ahead of the gpu, so a cancel does not wait for a queued step
+                e = torch.cuda.Event()
+                e.record()
+                lag.append(e)
+                if len(lag) > 2:
+                    lag.pop(0).synchronize()
         out = self.last(seq[:, L:], t)
         del seq
         out = out.reshape(b, gh, gw, c, p, p).permute(0, 3, 1, 4, 2, 5).reshape(b, c, gh * p, gw * p)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,21 @@ from PIL import Image
 
 class Cancelled(Exception):
     pass
+
+
+_probe = threading.local()
+
+
+def set_probe(fn: Callable[[], bool] | None) -> None:
+    # the running job's cancel test for this thread, so model loops can stop mid step
+    _probe.fn = fn
+
+
+def poll() -> None:
+    """raises Cancelled once the job running on this thread is cancelled. cheap, called between model blocks"""
+    fn = getattr(_probe, "fn", None)
+    if fn is not None and fn():
+        raise Cancelled()
 
 
 @dataclass

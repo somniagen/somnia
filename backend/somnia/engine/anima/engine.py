@@ -13,7 +13,7 @@ from safetensors import safe_open
 
 from .. import device as devices
 from .. import mem, optim, previews
-from ..base import Engine, RunContext, SampleRequest
+from ..base import Engine, RunContext, SampleRequest, poll
 from ..noise import slerp
 from .. import guidance
 from ..stepcache import Forecast, GuidanceCache, StepCache
@@ -556,6 +556,8 @@ class AnimaEngine(Engine):
         mem.flush()
         self._vae_on()
         out = []
+        # tiled decodes run the decoder per tile, a cancel stops between them
+        stop = self.vae.decoder.register_forward_pre_hook(lambda *_: poll())
         try:
             self._tiling(w, h)
             n = z.shape[0]
@@ -569,6 +571,7 @@ class AnimaEngine(Engine):
             if ctx:
                 ctx.progress("decode", n, n, None)
         finally:
+            stop.remove()
             self._vae_off()
             mem.flush()
         return out

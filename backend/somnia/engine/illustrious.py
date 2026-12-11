@@ -11,7 +11,7 @@ import torch
 from PIL import Image
 
 from . import device, guidance, ksampling, mem, previews
-from .base import Engine, RunContext, SampleRequest
+from .base import Engine, RunContext, SampleRequest, poll
 from .ksampling import SAMPLERS, SCHEDULERS
 from .noise import A1111Noise, slerp
 from .stepcache import GuidanceCache, StepCache, attach_unet
@@ -307,6 +307,9 @@ class IllustriousEngine(Engine):
         pipe.unet.set_attn_processor(AttnProcessor2_0())
         pipe.vae.set_attn_processor(AttnProcessor2_0())
         pipe.vae.enable_slicing()
+        # a cancel stops mid step and between decode tiles, not only after a whole step
+        for b in [*pipe.unet.down_blocks, pipe.unet.mid_block, *pipe.unet.up_blocks, pipe.vae.decoder]:
+            b.register_forward_pre_hook(lambda *_: poll())
         ld = _Loaded(id=model_id, pipe=pipe, base_vae=pipe.vae, offload=mode, path=str(path))
         if mode:
             _offload(pipe, mode)

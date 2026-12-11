@@ -9,6 +9,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from ..base import poll
 from ..stepcache import Forecast, StepCache
 from .dit import AnimaDiT
 
@@ -329,6 +330,7 @@ class MlxDiT:
             def blocks(h, start=0):
                 for j in range(start, self.n_blocks):
                     if j not in self.skip:
+                        poll()
                         if share_rows and j == self.pag_block:
                             h = mx.concatenate([h, h[:share_rows]], axis=0)
                         h = run_block(j, h)

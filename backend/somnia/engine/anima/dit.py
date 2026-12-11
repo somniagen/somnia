@@ -6,6 +6,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from ..base import poll
 from ..stepcache import Forecast, StepCache
 
 
@@ -409,6 +410,7 @@ class AnimaDiT(nn.Module):
         def run(h, start=0):
             for j in range(start, len(self.blocks)):
                 if j not in self.skip:
+                    poll()
                     h = block(j, h)
             return h
 

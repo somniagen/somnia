@@ -16,7 +16,7 @@ from .. import device as devices
 from .. import guidance, mem, previews
 from ..anima.engine import LATENT_MEAN, LATENT_STD, RGB_BIAS, RGB_FACTORS, _find_sibling, _flatten_causal, _keys, _load, _vae_prefix
 from ..anima.sampling import SAMPLERS, SCHEDULERS, FlowSchedule, sample, sigmas_for
-from ..base import Engine, RunContext, SampleRequest
+from ..base import Engine, RunContext, SampleRequest, poll
 from ..noise import slerp
 from . import lora as lora_mod
 from .dit import Krea2DiT, QLinear, config_from
@@ -227,6 +227,7 @@ class Krea2Engine(Engine):
                     if name != "blocks":
                         mem.to_gpu(child, dev=self.device)
                 for i, b in enumerate(m.blocks):
+                    poll()
                     self.swaps.append(_Swap(b, self.device))
                     pre, post = self._hook(i)
                     self.hooks += [b.register_forward_pre_hook(pre), b.register_forward_hook(post)]
@@ -390,6 +391,7 @@ class Krea2Engine(Engine):
         mem.flush()
         self._vae_on()
         out = []
+        stop = self.vae.decoder.register_forward_pre_hook(lambda *_: poll())
         try:
             self._tiling(w, h)
             n = z.shape[0]
@@ -403,6 +405,7 @@ class Krea2Engine(Engine):
             if ctx:
                 ctx.progress("decode", n, n, None)
         finally:
+            stop.remove()
             self._vae_off()
             mem.flush()
         return out

@@ -120,12 +120,16 @@
       : { label: 'Until stopped', icon: 'all_inclusive', onselect: () => generate(1, true) },
   ])
 
+  // the job id a cancel was sent for, the button reacts at once instead of waiting for the job to stop
+  let stopping = $state<string | null>(null)
   async function cancel() {
     const j = live.running
-    if (!j) return
+    if (!j || stopping === j.id) return
+    stopping = j.id
     try {
       await api.cancel(j.id)
     } catch (e) {
+      stopping = null
       toast.error('Could not cancel', { description: e instanceof Error ? e.message : String(e) })
     }
   }
@@ -202,7 +206,9 @@
 {#snippet genButtons()}
   <div class="gb">
     {#if running}
-      <Button variant="danger" icon="stop" onclick={cancel} aria-label="Cancel current" class="stop">Cancel</Button>
+      <Button variant="danger" icon="stop" loading={stopping === live.running?.id} onclick={cancel} aria-label="Cancel current" class="stop">
+        {stopping === live.running?.id ? 'Stopping' : 'Cancel'}
+      </Button>
     {/if}
     <Button variant="primary" icon="auto_awesome" full loading={busy} disabled={!ready} onclick={() => generate()} class="go">
       Generate
