@@ -289,7 +289,10 @@
   .ph.sharp {
     filter: none;
   }
+  /* the blur filter puts the preview in its own paint layer, above a plain sibling: lift the full image over it */
   .hi {
+    position: relative;
+    z-index: 1;
     opacity: 0;
     transition: opacity var(--dur) var(--ease);
   }
@@ -298,6 +301,7 @@
   }
   .nav {
     position: absolute;
+    z-index: 2;
     inset: auto 0 8px 0;
     display: flex;
     justify-content: space-between;
