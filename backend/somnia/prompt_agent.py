@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import queue
+import random
+import re
 import shlex
 import shutil
 import subprocess
@@ -62,16 +64,31 @@ STYLES = [
     {
         "id": "album",
         "name": "Album key visual",
+        # {a|b|c} groups are picked at random per request (expand), so covers differ between rewrites
         "text": "A decorative anime key visual made like a Japanese doujin music album cover. Open with one sentence naming that format. "
-        "Describe the character as usual, then design the cover around them: one large ornament behind the upper body that fits the theme "
-        "(a filigree ring, halo, clock face or rose window), a few themed floating ornaments (petals, crystal shards, ribbons, paper charms), "
-        "graphic layout elements across the corners (diagonal color panels, dotted lines, musical staff lines, thin frames), and an invented "
-        "short title in widely spaced serif capitals in an empty corner with a small italic subtitle line under it, both quoted in normal "
-        "spelling (the spacing is described, never typed into the quote). "
-        "Give the sunlight direction and what it warms, then a palette of three to five named colors. Pick a dramatic camera "
-        "(high angle, low angle or wide shot from midair) with a leading line toward the subject. End with one sentence on the technique "
-        "shared by character and ornaments: fine tapered lineart, soft cel shading with airbrushed gradients, glossy translucent highlights, "
-        "crisp vector-like edges on the graphic panels. Up to 400 words.",
+        "Describe the character as usual, then design the cover around them. "
+        "Behind the character: {a large ornament behind the upper body fitting the theme, such as a filigree ring, clock face or rose window"
+        "|no ornament, only layered translucent geometric panels and light shafts|an oversized moon or sun disc cropped by the frame edge"
+        "|a huge stylized version of the title lettering, partly hidden behind the character|a dense wreath of themed flowers or leaves"
+        "|a stained glass window glowing behind the character|swirling ribbons of sheet music and notes curving around the character"
+        "|a plain flat color field with a single bold stripe}. "
+        "Floating details: {a few themed ornaments such as petals, crystal shards or paper charms|bubbles and small light orbs"
+        "|scattered feathers|falling confetti of tiny geometric shapes|almost nothing floating, keep the space clean}. "
+        "Graphic layout: {diagonal color panels and dotted lines across the corners|thin double frame lines with corner brackets"
+        "|musical staff lines and track numbers running along one edge|halftone dot gradients and a barcode-like stripe"
+        "|a torn paper edge revealing a second color underneath|none, a borderless full bleed illustration}. "
+        "Invent a short title and quote it exactly in normal spelling (describe spacing or effects, never type them into the quote). Lettering: "
+        "{widely spaced serif capitals|heavy condensed sans serif capitals|flowing handwritten script|vertical Japanese brush calligraphy with "
+        "a small romanized line beside it|outlined pop letters with a drop shadow|thin elegant art nouveau letters|stencil letters stamped in one color}, "
+        "{set very large across the top third|small and quiet in one corner|running vertically along the left or right edge"
+        "|placed in the lower third over a band of color|centered and partly overlapped by the character}, "
+        "{with a small italic subtitle line|with a circle name and catalogue number in tiny type|with no subtitle}. "
+        "Lighting: {bright sunlight from one side, saying what it warms|soft backlight with a glowing rim on the hair"
+        "|night with a cool moonlit key and warm accent lights|overcast diffuse light with pastel colors|strong colored stage lighting}, "
+        "then a palette of three to five named colors. Camera: {high angle from above|low angle from below|wide shot from midair"
+        "|close medium shot at eye level|dutch angle|symmetrical front view}, with a line in the scene leading to the subject. "
+        "End with one sentence on the technique shared by character and ornaments, such as fine tapered lineart, soft cel shading with "
+        "airbrushed gradients and crisp edges on the graphic elements. Up to 400 words.",
     },
     {
         "id": "film",
@@ -91,6 +108,19 @@ STYLES = [
         "soft pigment blooms at the edges of washes, thin colored pencil lines over the paint.",
     },
 ]
+
+_PICK = re.compile(r"\{([^{}]*\|[^{}]*)\}")
+
+
+def expand(text: str, rng: random.Random | None = None) -> str:
+    """resolves {a|b|c} groups in a style to one random choice each, innermost first"""
+    r = rng or random
+    for _ in range(8):
+        text, n = _PICK.subn(lambda m: r.choice(m.group(1).split("|")).strip(), text)
+        if not n:
+            break
+    return text
+
 
 RATIOS = [(1, 1), (5, 4), (4, 3), (3, 2), (16, 9), (2, 1), (21, 9)]
 

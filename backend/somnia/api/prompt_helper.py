@@ -71,7 +71,7 @@ def rewrite(body: dict = Body(...)) -> StreamingResponse:
             str(body.get("context") or "")[:2000],
             dim("width"),
             dim("height"),
-            style["text"] if style else "",
+            prompt_agent.expand(style["text"]) if style else "",
         ):
             yield json.dumps(ev) + "\n"
 
