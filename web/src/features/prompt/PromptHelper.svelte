@@ -160,11 +160,14 @@
     align-items: center;
     gap: 4px;
     font-size: var(--fs-xs);
+    line-height: 16px;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
   .frame .icon {
+    display: block;
     font-size: 16px;
+    line-height: 1;
   }
   .body :global(.req) {
     background: var(--grad-1);
