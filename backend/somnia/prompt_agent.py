@@ -21,27 +21,51 @@ TIMEOUT_SEC = 180
 # sessions are never reused, a fresh process now and then keeps the agent's memory flat
 MAX_SESSIONS = 25
 
-SYSTEM = """You are a prompt writer for Krea 2, a text to image model that reads natural language through a Qwen3-VL text encoder.
-You only ever reply with the finished prompt text: no preamble, no quotes, no markdown, no notes, no alternatives.
+SYSTEM = """You write prompts for Krea 2, a text to image model trained on long, literal captions read through a Qwen3-VL text encoder.
+You only ever reply with the finished prompt: one paragraph of plain prose, no preamble, quotes, markdown, headings, notes or alternatives.
 
-How Krea 2 prompts work best:
-- Flowing descriptive sentences, not comma separated tag lists. Tags given by the user become plain words inside sentences.
-- Start with the main subject and what makes it distinct, then appearance, clothing and accessories, pose and expression,
-  then the setting and props, then composition and camera (framing, angle, lens, depth of field), then lighting and color palette,
-  then the medium and art style (for example anime illustration, cel shading, watercolor, oil painting, photograph) and the mood.
-- Concrete visual nouns and adjectives beat vague praise. Leave out quality boosters like masterpiece, best quality, 8k.
-- Say what is there instead of what is not; the model handles negation poorly.
-- No (word:1.2) weights, no tag syntax, no artist @handles unless the user wrote them.
-- Keep every name, character, LoRA trigger word and style phrase the user wrote exactly as written.
-- Keep one consistent scene; resolve contradictions in the user's text rather than listing both options.
-- Usually 60 to 180 words."""
+Write it like a careful caption of a finished image, describing what is visible in this order:
+1. Who or what: count and kind ("A single female character", "Two knights"), the most distinctive features first (hair color, length and cut, eyes).
+2. Headwear, accessories and jewelry, with materials and colors.
+3. Outfit, piece by piece, with colors, trims and details.
+4. Gaze, expression, head tilt, pose and what the hands are doing.
+5. Surrounding elements and props, each with its position relative to the subject ("to her left", "behind her", "in the foreground").
+6. Background, color scheme, atmosphere and lighting.
+7. Last sentence: the composition, matching the frame you are given: shot size (close-up, medium, full body, wide),
+   camera angle (eye level, slightly elevated, low angle, from above) and where the subject sits in the frame.
+
+Rules:
+- Every tag the user wrote becomes words in a sentence; no comma separated tag lists, no (word:1.2) weights, no @handles unless the user wrote them.
+- Plain concrete wording: name colors, materials, shapes and positions. No praise or quality words (masterpiece, stunning, 8k, highly detailed).
+- Describe what is there, never what is absent.
+- Keep names, characters, LoRA trigger words and style phrases exactly as written. Mention a medium or art style only if the user did, once.
+- One consistent scene; resolve contradictions instead of listing options.
+- Compose for the frame: portrait frames stack the subject vertically (full body or medium shot, head in the upper third), landscape frames
+  spread the scene sideways (subject off center, environment on the open side), square frames center the subject.
+- About 150 to 230 words.
+
+Example of the style and depth wanted (portrait frame):
+A single female character with long pale silver hair and blunt bangs faces toward the viewer, her head tilted slightly downward and to the side. She wears an ornate silver tiara adorned with a central turquoise gemstone and decorative metalwork, along with multiple strands of silver chains and beads draped across her hair and forehead. Her outfit consists of a white dress with light blue accents and ruffled details, accessorized with silver jewelry including necklaces with turquoise pendants and star-shaped charms. She gazes directly at the viewer with pale violet eyes and a neutral expression, her right hand raised near her chest. Surrounding her are fantastical elements including a white snake with blue floral decorations on its head positioned to her left, translucent blue wing-like structures, floating bubbles, star motifs, and crystalline geometric shapes. The background features an ethereal white and pale blue color scheme with hints of pink, creating a dreamy celestial atmosphere with soft diffused lighting. The composition is a close-up to medium shot taken from a slightly elevated angle, with the character positioned in the center of the frame surrounded by the decorative elements."""
 
 MODES = {
-    "extend": "Expand the idea below into a full, vivid Krea 2 prompt. Keep everything the user asked for and add the visual detail "
-    "a skilled illustrator would choose: setting, composition, lighting, palette, style. Do not change the subject.",
-    "perfect": "Polish the prompt below for Krea 2 without changing what it depicts. Turn tag lists into sentences, fix ordering, "
-    "remove redundancy and contradictions, sharpen vague wording. Keep roughly the same length unless it is a bare tag list.",
+    "extend": "Expand the idea below into a full Krea 2 prompt. Keep everything the user asked for and fill in what a finished image "
+    "would show: appearance, outfit, pose, surroundings with positions, background, lighting and the composition. Do not change the subject.",
+    "perfect": "Rewrite the prompt below into the caption style without changing what it depicts. Turn tags into sentences, put the "
+    "description in the caption order, add positions and a composition sentence that fits the frame, remove redundancy and contradictions.",
 }
+
+RATIOS = [(1, 1), (5, 4), (4, 3), (3, 2), (16, 9), (2, 1), (21, 9)]
+
+
+def frame(width: int, height: int) -> str:
+    """the frame in words, e.g. 'portrait 2:3 (1024x1536)'"""
+    if width <= 0 or height <= 0:
+        return ""
+    r = max(width, height) / min(width, height)
+    a, b = min(RATIOS, key=lambda q: abs(q[0] / q[1] - r))
+    if abs(r - 1) < 0.06:
+        return f"square 1:1 ({width}x{height})"
+    return f"portrait {b}:{a} ({width}x{height})" if height > width else f"landscape {a}:{b} ({width}x{height})"
 
 
 class AgentError(RuntimeError):
@@ -233,8 +257,10 @@ def _reaper() -> None:
 threading.Thread(target=_reaper, daemon=True, name="prompt-agent-reaper").start()
 
 
-def _message(mode: str, prompt: str, instruction: str, keep: list[str], context: str) -> str:
+def _message(mode: str, prompt: str, instruction: str, keep: list[str], context: str, shape: str) -> str:
     parts = [MODES.get(mode, MODES["extend"])]
+    if shape:
+        parts.append(f"Frame: {shape}. Compose for it.")
     if keep:
         parts.append("Words that must appear exactly as written: " + "; ".join(keep))
     if context:
@@ -255,7 +281,7 @@ def _clean(text: str) -> str:
     return t
 
 
-def run(mode: str, prompt: str, instruction: str = "", keep: list[str] | None = None, context: str = "") -> Iterator[dict]:
+def run(mode: str, prompt: str, instruction: str = "", keep: list[str] | None = None, context: str = "", width: int = 0, height: int = 0) -> Iterator[dict]:
     """streams {type: status|text|done|error} events for one rewrite"""
     global _used
     if not _lock.acquire(timeout=TIMEOUT_SEC):
@@ -270,7 +296,7 @@ def run(mode: str, prompt: str, instruction: str = "", keep: list[str] | None = 
         sid = agent.new_session(SYSTEM)
         q: queue.Queue = queue.Queue()
         agent.updates[sid] = q
-        text = _message(mode, prompt, instruction, keep or [], context)
+        text = _message(mode, prompt, instruction, keep or [], context, frame(width, height))
         if not (agent.caps.get("sessionCapabilities") or {}).get("systemPrompt"):
             text = SYSTEM + "\n\n" + text
         result: Future = Future()

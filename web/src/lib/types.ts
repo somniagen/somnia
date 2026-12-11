@@ -628,6 +628,9 @@ export interface PromptHelperRequest {
   keep?: string[]
   // locked boilerplate sent along so it is not repeated
   context?: string
+  // output size, the agent composes for its aspect ratio
+  width?: number
+  height?: number
 }
 
 export type PromptHelperEvent =

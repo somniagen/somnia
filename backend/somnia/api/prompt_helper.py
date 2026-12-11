@@ -15,6 +15,12 @@ def rewrite(body: dict = Body(...)) -> StreamingResponse:
     mode = body.get("mode") if body.get("mode") in prompt_agent.MODES else "extend"
     keep = [str(k) for k in body.get("keep") or [] if str(k).strip()][:20]
 
+    def dim(k: str) -> int:
+        try:
+            return max(0, min(int(body.get(k) or 0), 16384))
+        except (TypeError, ValueError):
+            return 0
+
     def events():
         for ev in prompt_agent.run(
             mode,
@@ -22,6 +28,8 @@ def rewrite(body: dict = Body(...)) -> StreamingResponse:
             str(body.get("instruction") or "")[:1000],
             keep,
             str(body.get("context") or "")[:2000],
+            dim("width"),
+            dim("height"),
         ):
             yield json.dumps(ev) + "\n"
 

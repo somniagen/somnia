@@ -42,7 +42,7 @@
     status = 'Starting agent'
     try {
       await api.promptHelper(
-        { mode, prompt: free, instruction: instruction.trim(), keep, context: fixed },
+        { mode, prompt: free, instruction: instruction.trim(), keep, context: fixed, width: session.params?.width, height: session.params?.height },
         (e) => {
           if (e.type === 'status') status = e.text
           else if (e.type === 'text') text += e.text
@@ -87,7 +87,7 @@
         disabled={running}
       />
       <InfoTip
-        text="Rewrites the prompt into natural language Krea 2 understands through an ACP agent (Claude Code by default, Settings > Prompt helper). Extend grows an idea or tags into a full scene, Perfect polishes what is there. Locked boilerplate and LoRA triggers are kept. The agent gets no tools or permissions."
+        text="Rewrites the prompt into natural language Krea 2 understands through an ACP agent (Claude Code by default, Settings > Prompt helper). Extend grows an idea or tags into a full scene, Perfect polishes what is there. Composes for the current width and height. Locked boilerplate and LoRA triggers are kept. The agent gets no tools or permissions."
       />
     </div>
     <TextInput bind:value={instruction} placeholder="Extra request, e.g. make it night" disabled={running} onenter={run} />
