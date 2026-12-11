@@ -331,7 +331,6 @@
     resize: vertical;
   }
   .row :global(.stylebtn) {
-    margin-left: calc(-1 * var(--sp-2));
     color: var(--text-muted);
   }
   .row :global(.stylebtn.set) {
