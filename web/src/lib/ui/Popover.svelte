@@ -1,3 +1,18 @@
+<script lang="ts" module>
+  // popover element -> its anchor, so a popover opened from inside another one (a menu in a panel) counts as inside it
+  const anchors = new WeakMap<Element, Element>()
+
+  function owns(el: HTMLElement, t: Node | null): boolean {
+    let n: Element | null = t instanceof Element ? t : (t?.parentElement ?? null)
+    for (let i = 0; n && i < 8; i++) {
+      if (el.contains(n)) return true
+      const pop = n.closest('.popover')
+      n = pop ? (anchors.get(pop) ?? null) : null
+    }
+    return false
+  }
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { HTMLAttributes } from 'svelte/elements'
@@ -59,6 +74,7 @@
   $effect(() => {
     if (!open || !el) return
     update()
+    if (anchor instanceof Element) anchors.set(el, anchor)
     if (autofocus) {
       const f = el.querySelector<HTMLElement>('[autofocus], input, [tabindex="0"], button:not(:disabled), [href]')
       ;(f ?? el).focus({ preventScroll: true })
@@ -67,12 +83,15 @@
     ro.observe(el)
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node
-      if (!dismissible || el?.contains(t)) return
+      if (!dismissible || !el || owns(el, t)) return
       if (anchor instanceof HTMLElement && anchor.contains(t)) return
       close()
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || !dismissible) return
+      // a nested popover with focus closes first
+      const a = document.activeElement
+      if (el && a && !el.contains(a) && owns(el, a)) return
       e.stopPropagation()
       e.preventDefault()
       const inside = el?.contains(document.activeElement)
