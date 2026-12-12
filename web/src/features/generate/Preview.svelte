@@ -11,7 +11,17 @@
     live: showLive,
     onopen,
     onbacktolive,
-  }: { item: GalleryItem | null; live: boolean; onopen?: () => void; onbacktolive?: () => void } = $props()
+    onswipe,
+    pos,
+  }: {
+    item: GalleryItem | null
+    live: boolean
+    onopen?: () => void
+    onbacktolive?: () => void
+    // horizontal touch swipe, 1 toward older results, -1 toward newer
+    onswipe?: (dir: 1 | -1) => void
+    pos?: string
+  } = $props()
 
   const cur = $derived(live.current)
   const job = $derived(live.running)
@@ -29,14 +39,36 @@
     const s = Math.min(fw / nat[0], fh / nat[1])
     const w = nat[0] * s
     const h = nat[1] * s
-    return { left: (fw - w) / 2 + r.x * w, top: (fh - h) / 2 + r.y * h, width: r.w * w, height: r.h * h }
+    return { left: (fw - w) / 2, x: r.x * w, top: (fh - h) / 2 + r.y * h, width: r.w * w, height: r.h * h }
   })
+
+  let sx = 0
+  let sy = 0
+  let swiped = false
+  function down(e: PointerEvent) {
+    if (e.pointerType !== 'touch' || !onswipe) return
+    sx = e.clientX
+    sy = e.clientY
+  }
+  function up(e: PointerEvent) {
+    if (e.pointerType !== 'touch' || !onswipe || !sx) return
+    const dx = e.clientX - sx
+    const dy = e.clientY - sy
+    sx = 0
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    swiped = true
+    setTimeout(() => (swiped = false), 350)
+    onswipe(dx < 0 ? 1 : -1)
+  }
+  function open() {
+    if (!swiped) onopen?.()
+  }
 </script>
 
 <div class="stage">
-  <div class="frame" bind:clientWidth={fw} bind:clientHeight={fh}>
+  <div class="frame" role="presentation" class:swipe={!!onswipe} bind:clientWidth={fw} bind:clientHeight={fh} onpointerdown={down} onpointerup={up} onpointercancel={() => (sx = 0)}>
     {#each src ? [src] : [] as s (s)}
-      <button type="button" class="imgbtn" class:alpha={!showingLive && item?.alpha} onclick={onopen} disabled={showingLive} transition:fade={{ duration: dur }}>
+      <button type="button" class="imgbtn" class:alpha={!showingLive && item?.alpha} onclick={open} disabled={showingLive} transition:fade={{ duration: dur }}>
         <img
           src={s}
           alt=""
@@ -50,7 +82,7 @@
     {/each}
 
     {#if area}
-      <div class="area" style="left: {area.left}px; top: {area.top}px; width: {area.width}px; height: {area.height}px"></div>
+      <div class="area" style="left: calc({area.left}px * var(--shift, 1) + {area.x}px); top: {area.top}px; width: {area.width}px; height: {area.height}px"></div>
     {/if}
 
     {#if showingLive && !src}
@@ -74,6 +106,8 @@
         Live
       </button>
     {/if}
+
+    {#if pos && !showingLive}<div class="pos mono">{pos}</div>{/if}
 
     {#if !showingLive && item}
       <div class="bar">
@@ -187,6 +221,21 @@
     font-size: var(--fs-xs);
     backdrop-filter: blur(6px);
   }
+  .pos {
+    position: absolute;
+    top: var(--sp-3);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 2px var(--sp-2);
+    border-radius: var(--r-sm);
+    background: var(--scrim);
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .swipe {
+    touch-action: pan-y pinch-zoom;
+  }
   .mono {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
@@ -250,8 +299,18 @@
       display: none;
     }
     .bar,
-    .back {
+    .back,
+    .pos,
+    .wait,
+    .frame > :global(.empty) {
       opacity: clamp(0, calc(1 - var(--p, 0) * 3), 1);
+    }
+    /* the collapsed header slides the image to the left edge to make room for its status */
+    .frame {
+      --shift: calc(1 - var(--p, 0));
+    }
+    img {
+      object-position: calc(50% * var(--shift)) 50%;
     }
   }
 </style>

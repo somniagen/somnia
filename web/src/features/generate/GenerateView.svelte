@@ -8,7 +8,8 @@
   import { live } from '$lib/live.svelte'
   import { session } from '$lib/session.svelte'
   import type { GalleryItem } from '$lib/types'
-  import { Button, EmptyState, IconButton, Kbd, Menu, Sheet, Skeleton, mobile, reducedMotion, toast, type MenuItem } from '$lib/ui'
+  import { Button, EmptyState, IconButton, Kbd, Menu, ProgressBar, Sheet, Skeleton, mobile, reducedMotion, toast, type MenuItem } from '$lib/ui'
+  import { eta, statusText } from '$features/shell/status'
   import Onboarding from '$features/assets/Onboarding.svelte'
   import { assets } from '$features/assets/store.svelte'
   import { addFile } from './actions.svelte'
@@ -51,10 +52,40 @@
       pv = Math.min(1, Math.max(0, (scroller?.scrollTop ?? 0) / RANGE))
     })
   }
+  // a focused text field collapses the preview so the keyboard leaves room for the prompt
+  let typing = $state(false)
+  let anim = $state(false)
+  let animTimer: ReturnType<typeof setTimeout> | undefined
+  const ep = $derived(typing ? 1 : pv)
+  const textual = 'textarea, [contenteditable="true"], input:not([type="range"]):not([type="checkbox"]):not([type="radio"])'
+  function setTyping(v: boolean) {
+    if (v === typing) return
+    typing = v
+    anim = true
+    clearTimeout(animTimer)
+    animTimer = setTimeout(() => (anim = false), 320)
+  }
+  function focusin(e: FocusEvent) {
+    if ((e.target as HTMLElement | null)?.closest(textual)) setTyping(true)
+  }
+  function focusout(e: FocusEvent) {
+    if (!(e.relatedTarget as HTMLElement | null)?.closest?.(textual)) setTyping(false)
+  }
+
+  // decided on press, a tap that blurs the prompt expands the header before the click lands
+  let hdrCompact = false
+  function hdrDown() {
+    hdrCompact = ep >= 0.4
+  }
   function hdrClick(e: MouseEvent) {
-    if (pv < 0.4) return
+    if (!hdrCompact) return
+    hdrCompact = false
     e.stopPropagation()
     e.preventDefault()
+    if (typing) {
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      setTyping(false)
+    }
     const el = scroller
     if (!el) return
     const from = el.scrollTop
@@ -94,6 +125,7 @@
       return toast.error('Pick a model first')
     }
     busy = true
+    if (mobile.current) navigator.vibrate?.(10)
     try {
       await session.generate(count, repeat)
       follow = true
@@ -137,6 +169,26 @@
     shown = it
     follow = false
   }
+
+  const idx = $derived(shown ? live.recent.findIndex((i) => i.id === shown!.id) : -1)
+  const onLive = $derived(running && follow)
+  const pos = $derived(!onLive && idx >= 0 && live.recent.length > 1 ? `${idx + 1}/${live.recent.length}` : undefined)
+  function swipe(dir: 1 | -1) {
+    const n = onLive ? (dir === 1 ? 0 : -1) : idx + dir
+    if (n < 0) {
+      if (!running || onLive) return
+      follow = true
+    } else if (n < live.recent.length) pick(live.recent[n])
+    else return
+    navigator.vibrate?.(8)
+  }
+
+  // the collapsed header shows the image as a thumbnail at the left edge, its status fills the rest
+  const aspect = $derived.by(() => {
+    const d = onLive ? live.running?.params : shown
+    return d?.width && d?.height ? d.width / d.height : 1
+  })
+  const thumbW = $derived(Math.min(2, Math.max(0.5, aspect)) * 58)
   function removed() {
     shown = live.recent[0] ?? null
   }
@@ -266,16 +318,39 @@
 
 {#if mobile.current}
   <div class="gen m">
-    <div class="hdr" style="--p: {pv}" onclickcapture={hdrClick} role="presentation">
+    <div class="hdr" class:anim style="--p: {ep}; --tw: {thumbW}px" onpointerdowncapture={hdrDown} onclickcapture={hdrClick} role="presentation">
       <div class="pv">
-        <Preview item={shown} live={follow} onopen={() => (lightbox = Math.max(0, live.recent.findIndex((i) => i.id === shown?.id)))} onbacktolive={() => (follow = true)} />
+        <Preview
+          item={shown}
+          live={follow}
+          pos={idx > 0 ? pos : undefined}
+          onswipe={swipe}
+          onopen={() => (lightbox = Math.max(0, idx))}
+          onbacktolive={() => (follow = true)}
+        />
+        <div class="cinfo" aria-hidden={ep < 0.5}>
+          {#if onLive}
+            <div class="crow">
+              <span class="ctxt">{statusText(live.current)}</span>
+              {#if live.current && live.current.phase !== 'load'}<span class="mono">{Math.round(live.current.overall * 100)}%</span>{/if}
+            </div>
+            <ProgressBar value={live.current?.overall ?? 0} status="running" label="Generating" />
+            <div class="crow dim">
+              <span>{active > 1 ? `${active - 1} queued` : ''}</span>
+              <span class="mono">{eta(live.current?.etaSec)}</span>
+            </div>
+          {:else if shown}
+            <div class="crow"><span class="ctxt mono">{shown.width}x{shown.height}</span>{#if pos}<span class="mono dim">{pos}</span>{/if}</div>
+            <div class="crow dim"><span class="mono">{shown.seed}</span></div>
+          {/if}
+        </div>
         <button type="button" class="qbtn" onclick={() => (queueOpen = true)} aria-label="Queue">
           <span class="icon">queue</span>
           {#if active}<span class="qn">{active}</span>{/if}
         </button>
       </div>
     </div>
-    <div class="mscroll" bind:this={scroller} {onscroll}>
+    <div class="mscroll" bind:this={scroller} {onscroll} onfocusin={focusin} onfocusout={focusout}>
       {#if onb}<div class="onbm"><Onboarding /></div>{/if}
       {@render panel()}
     </div>
@@ -531,8 +606,46 @@
     background: var(--bg);
     cursor: default;
   }
+  .hdr.anim {
+    transition: height var(--dur) var(--ease);
+  }
   .m .pv {
     height: 100%;
+  }
+  .cinfo {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--sp-2) + var(--tw) + var(--sp-3));
+    right: calc(40px + var(--sp-3) * 2);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--fs-sm);
+    opacity: clamp(0, calc((var(--p, 0) - 0.55) * 3), 1);
+    pointer-events: none;
+  }
+  .crow {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .ctxt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+  }
+  .dim {
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
   .m .qbtn {
     position: absolute;
