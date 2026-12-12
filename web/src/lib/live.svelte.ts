@@ -23,6 +23,8 @@ class Live {
   pending = $derived(this.queue.filter((j) => j.status === 'queued'))
 
   private ws: WebSocket | null = null
+  // server version this page was loaded with
+  private loaded: string | null = null
   private listeners = new Set<Listener>()
   private retry = 0
 
@@ -83,7 +85,8 @@ class Live {
         this.recent = sortRecent(msg.recent)
         this.downloads = Object.fromEntries(msg.downloads.map((d) => [d.id, d]))
         // the server came back on another version (an update restarted it), load the matching frontend
-        if (this.update?.version && msg.update?.version && msg.update.version !== this.update.version) location.reload()
+        this.loaded ??= msg.update?.version ?? null
+        if (this.loaded && msg.update?.version && msg.update.version !== this.loaded) location.reload()
         this.update = msg.update ?? null
         // later changes arrive as settings messages, the snapshot does not carry them
         api
