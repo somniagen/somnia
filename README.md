@@ -1,15 +1,16 @@
 <p align="center">
-  <img src="branding/png/somnia-banner-1600.png" alt="Somnia" width="100%" />
+  <img src="branding/png/somnia-banner-1600.jpg" alt="Somnia" width="100%" />
 </p>
 
 <p align="center">
-  <b>A local image generation studio for Illustrious and Anima.</b><br />
+  <b>A local image generation studio for Illustrious, Anima and Krea 2.</b><br />
   Great results with the default settings, a smart inpainter, and a UI that works just as well on your phone.
 </p>
 
 <p align="center">
   <img alt="Illustrious XL" src="https://img.shields.io/badge/Illustrious_XL-supported-e8e8e8?style=for-the-badge&labelColor=161616" />
   <img alt="Anima" src="https://img.shields.io/badge/Anima-supported-e8e8e8?style=for-the-badge&labelColor=161616" />
+  <img alt="Krea 2" src="https://img.shields.io/badge/Krea_2-supported-e8e8e8?style=for-the-badge&labelColor=161616" />
   <img alt="Runs locally" src="https://img.shields.io/badge/runs-100%25_local-46b47e?style=for-the-badge&labelColor=161616" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-e8e8e8?style=for-the-badge&labelColor=161616" /></a>
 </p>
@@ -19,7 +20,7 @@
   <img alt="PyTorch" src="https://img.shields.io/badge/pytorch-2.9-e8e8e8?style=flat-square&logo=pytorch&logoColor=white&labelColor=161616" />
   <img alt="CUDA 12.8" src="https://img.shields.io/badge/cuda-12.8-e8e8e8?style=flat-square&logo=nvidia&logoColor=white&labelColor=161616" />
   <img alt="Svelte 5" src="https://img.shields.io/badge/svelte-5-e8e8e8?style=flat-square&logo=svelte&logoColor=white&labelColor=161616" />
-  <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-windows_%7C_linux-e8e8e8?style=flat-square&logo=windows&logoColor=white&labelColor=161616" />
+  <img alt="Windows, Linux and macOS" src="https://img.shields.io/badge/platform-windows_%7C_linux_%7C_macos-e8e8e8?style=flat-square&logo=windows&logoColor=white&labelColor=161616" />
 </p>
 
 <br />
@@ -48,7 +49,8 @@ Somnia opens at **http://127.0.0.1:7865**. Put your checkpoints in `./models`. A
 
 ### Good images without the fiddling
 
-- Tuned defaults for **WAI-Illustrious-SDXL v17** and **Anima-2.9B**, so the first generation already looks right
+- Tuned defaults for **WAI-Illustrious-SDXL v17**, **Anima-2.9B** and **Krea 2**, so the first generation already looks right
+- **Refine across models**: sketch the composition with one family and finish it with another in the second pass
 - **Hires fix, detailers and upscalers** built in: fix faces and hands automatically, then upscale to 2x or 4x
 - **LoRAs** with their trigger words suggested for you, plus PAG and every common sampler
 - **Live previews** that show the real composition after a few steps, not a noisy blur
@@ -60,6 +62,7 @@ Somnia opens at **http://127.0.0.1:7865**. Put your checkpoints in `./models`. A
 - **Danbooru tag autocomplete**, with tags colored by type and their wiki on hover
 - **Related tag suggestions**: hover a character and add their usual outfit in one click
 - **Ctrl + ↑ / ↓** raises or lowers a tag's weight
+- A **prompt helper** for Krea 2 that extends or polishes a short idea into a full description, in styles you can save
 - **Lock your boilerplate** (quality tags, negatives, a character description) so it stays out of your way, and comes back when you reuse an image
 
 ### Inpainting that is actually pleasant
