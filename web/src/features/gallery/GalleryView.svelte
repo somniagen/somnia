@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepScroll } from '$lib/restore'
   import { untrack } from 'svelte'
   import { fly } from 'svelte/transition'
   import { actions, openInpaint, removeBackground, removeImage } from '$features/generate/actions.svelte'
@@ -562,6 +563,7 @@
     role="presentation"
     bind:this={scroller}
     bind:clientWidth={width}
+    use:keepScroll={'gallery'}
     onpointerdown={down}
     onpointermove={pressMove}
     onpointerup={pressEnd}

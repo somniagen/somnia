@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepScroll } from '$lib/restore'
   import { MediaQuery } from 'svelte/reactivity'
   import Lightbox from '$features/gallery/Lightbox.svelte'
   import QueuePanel from '$features/queue/QueuePanel.svelte'
@@ -350,7 +351,7 @@
         </button>
       </div>
     </div>
-    <div class="mscroll" bind:this={scroller} {onscroll} onfocusin={focusin} onfocusout={focusout}>
+    <div class="mscroll" bind:this={scroller} use:keepScroll={'generate'} {onscroll} onfocusin={focusin} onfocusout={focusout}>
       {#if onb}<div class="onbm"><Onboarding /></div>{/if}
       {@render panel()}
     </div>
@@ -359,7 +360,7 @@
 {:else}
   <div class="gen">
     <aside class="panel" class:collapsed>
-      <div class="scroll">{@render panel()}</div>
+      <div class="scroll" use:keepScroll={'params'}>{@render panel()}</div>
       <div class="foot">{@render genButtons()}</div>
     </aside>
     <section class="main">

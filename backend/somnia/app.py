@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import importlib
 import inspect
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import auth, config, jobs, net, plugins
@@ -20,6 +21,18 @@ DIST = config.ROOT / "web" / "dist"
 # windows registry mime types are unreliable, service workers and manifests need these exact ones
 MIME = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".webmanifest": "application/manifest+json",
         ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".woff": "font/woff", ".html": "text/html"}
+GZIP = {".js", ".mjs", ".css", ".svg", ".json", ".webmanifest"}
+# vite hashes everything under assets/, a phone that discarded the tab reloads it from its cache
+IMMUTABLE = "public, max-age=31536000, immutable"
+_gz: dict[Path, tuple[float, bytes]] = {}
+
+
+def _gzipped(f: Path) -> bytes:
+    m = f.stat().st_mtime
+    hit = _gz.get(f)
+    if not hit or hit[0] != m:
+        hit = _gz[f] = (m, gzip.compress(f.read_bytes(), 6))
+    return hit[1]
 
 
 class LanGuard:
@@ -92,13 +105,18 @@ def create_app() -> FastAPI:
 
     if DIST.exists():
         @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str):
+        def spa(path: str, request: Request):
             if path.startswith(("api/", "outputs/", "files/")):
                 raise HTTPException(404)
             f = (DIST / path).resolve()
             if path and f.is_file() and DIST.resolve() in f.parents:
-                headers = {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"} if path == "sw.js" else None
-                return FileResponse(f, media_type=MIME.get(f.suffix.lower()), headers=headers)
+                headers = {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"} if path == "sw.js" else {}
+                if path.startswith("assets/"):
+                    headers["Cache-Control"] = IMMUTABLE
+                mt = MIME.get(f.suffix.lower())
+                if f.suffix.lower() in GZIP and "gzip" in request.headers.get("accept-encoding", ""):
+                    return Response(_gzipped(f), media_type=mt, headers={**headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+                return FileResponse(f, media_type=mt, headers=headers)
             return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
     app.add_middleware(LanGuard)
