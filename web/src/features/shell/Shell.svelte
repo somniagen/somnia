@@ -11,6 +11,7 @@
 
   let { route, chrome = true, children }: { route: string; chrome?: boolean; children: Snippet } = $props()
 
+  const updateReady = $derived(!!live.update?.behind && !live.update.blocked)
   const nav = [
     { hash: '#/', icon: 'auto_awesome', label: 'Generate' },
     { hash: '#/inpaint', icon: 'format_paint', label: 'Inpaint' },
@@ -87,6 +88,7 @@
           {#each [...nav.slice(0, -1), ...pluginNav, ...nav.slice(-1)] as n (n.hash)}
             <a href={n.hash} class="nb" class:on={active(n.hash)} aria-label={n.label} aria-current={active(n.hash) ? 'page' : undefined} use:tooltip={{ text: n.label, placement: 'right' }}>
               <span class="icon" class:fill={active(n.hash)}>{n.icon}</span>
+              {#if n.hash === '#/settings' && updateReady}<span class="udot" aria-label="Update available"></span>{/if}
             </a>
           {/each}
         </div>
@@ -102,6 +104,7 @@
         {#each nav as n}
           <a href={n.hash} class="tb" class:on={active(n.hash)} aria-current={active(n.hash) ? 'page' : undefined}>
             <span class="icon" class:fill={active(n.hash)}>{n.icon}</span>
+            {#if n.hash === '#/settings' && updateReady}<span class="udot" aria-label="Update available"></span>{/if}
             <span class="tl">{n.label}</span>
           </a>
         {/each}
@@ -287,6 +290,21 @@
     .tl {
       font-size: 10px;
     }
+  }
+  .nb,
+  .tb {
+    position: relative;
+  }
+  .udot {
+    position: absolute;
+    top: 7px;
+    right: calc(50% - 15px);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text);
+    box-shadow: 0 0 0 2px var(--bg);
+    pointer-events: none;
   }
   .offdot {
     position: fixed;

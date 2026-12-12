@@ -104,6 +104,8 @@ class Settings:
     customEditors: list[dict] = field(default_factory=list)
     # prompt helper agent command (agent client protocol over stdio), "" uses claude code through its acp adapter
     promptAgent: str = ""
+    # "auto" installs updates when the queue is idle, "notify" only offers them, "off" never checks
+    updates: str = "notify"
 
 
 _lock = threading.Lock()

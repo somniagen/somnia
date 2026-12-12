@@ -39,6 +39,7 @@ import type {
   TagWiki,
   UploadResult,
   PushSubscriptionJson,
+  UpdateStatus,
 } from './types'
 import { auth } from './auth.svelte'
 
@@ -194,6 +195,9 @@ export const api = {
   pauseDownload: (id: string) => post<void>(`/api/downloads/${id}/pause`),
   resumeDownload: (id: string) => post<Download>(`/api/downloads/${id}/resume`),
   disk: () => get<{ path: string; free: number | null }>('/api/downloads/disk'),
+  update: () => get<UpdateStatus>('/api/update'),
+  checkUpdate: () => post<UpdateStatus>('/api/update/check'),
+  applyUpdate: () => post<UpdateStatus>('/api/update/apply'),
   assets: () => get<AssetReport>('/api/assets'),
   assetDownload: (ids: string[]) => post<AssetDownloadResult>('/api/assets/download', { ids }),
   assetSkip: (ids: string[], skipped = true) => post<AssetReport>('/api/assets/skip', { ids, skipped }),

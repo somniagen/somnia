@@ -616,6 +616,30 @@ export interface Settings {
   customEditors: { name: string; path: string }[]
   // krea 2 prompt helper agent command (agent client protocol over stdio), '' = claude code acp adapter
   promptAgent: string
+  // 'auto' installs updates when the queue is idle, 'notify' only offers them, 'off' never checks
+  updates: 'auto' | 'notify' | 'off'
+}
+
+export interface UpdateCommit {
+  sha: string
+  subject: string
+  date: number
+}
+
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'updating' | 'restarting'
+  // short commit sha of the running install and its commit time (ms), null outside a git checkout
+  version: string | null
+  date: number | null
+  branch: string | null
+  // commits on the upstream branch not installed yet, newest first (at most 30 listed)
+  behind: number
+  commits: UpdateCommit[]
+  checkedAt: number | null
+  error: string | null
+  // why this install can't update itself: not_git, no_git, no_upstream, local_changes, ahead
+  blocked: string | null
+  mode: Settings['updates']
 }
 
 export type PromptHelperMode = 'extend' | 'perfect'
@@ -720,6 +744,7 @@ export interface Snapshot {
   current: Progress | null
   recent: GalleryItem[]
   downloads: Download[]
+  update: UpdateStatus
 }
 
 // sent once a second while a job runs; null when the platform can't tell
@@ -746,6 +771,7 @@ export type WsMessage =
   | ({ type: 'identify' } & IdentifyState)
   | { type: 'model_defaults'; defaults: Record<string, ModelDefaults> }
   | { type: 'settings'; settings: Settings }
+  | ({ type: 'update' } & UpdateStatus)
   // created or re-saved outside a job (external editor saves)
   | { type: 'gallery_item'; item: GalleryItem }
   | { type: 'grid'; grid: Grid }

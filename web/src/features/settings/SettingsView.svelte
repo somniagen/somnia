@@ -11,6 +11,7 @@
   import LanSecurity from './LanSecurity.svelte'
   import NotificationsCard from './NotificationsCard.svelte'
   import PluginsCard from './PluginsCard.svelte'
+  import UpdatesCard from './UpdatesCard.svelte'
   import { applyFind, clearFind, type FindResult } from './find'
 
   let s = $state<Settings | null>(null)
@@ -146,7 +147,7 @@
     return () => (alive = false)
   })
 
-  type Group = 'generation' | 'network' | 'storage' | 'sources' | 'editors' | 'plugins'
+  type Group = 'generation' | 'network' | 'storage' | 'sources' | 'editors' | 'plugins' | 'updates'
   const groups = $derived<{ value: Group; label: string; icon: string; find: string }[]>([
     { value: 'generation', label: 'Generation', icon: 'tune', find: 'performance gpu image tools' },
     { value: 'network', label: 'Network', icon: 'lan', find: 'lan remote devices phone' },
@@ -154,6 +155,7 @@
     { value: 'sources', label: 'Model sources', icon: 'cloud_download', find: 'downloads civitai hugging face' },
     ...(editors.list?.local ? [{ value: 'editors' as Group, label: 'Editors', icon: 'edit', find: 'image editor external apps' }] : []),
     { value: 'plugins', label: 'Plugins', icon: 'extension', find: 'extensions addons' },
+    { value: 'updates', label: 'Updates', icon: 'system_update', find: 'version upgrade' },
   ])
 
   let scroller = $state<HTMLDivElement>()
@@ -588,6 +590,10 @@
 
       <div class="grp" {...grp('plugins')}>
         <PluginsCard {readonly} />
+      </div>
+
+      <div class="grp" {...grp('updates')}>
+        <UpdatesCard mode={s.updates ?? 'notify'} {readonly} onmode={(m) => save({ updates: m })} />
       </div>
     {/if}
     <div class="about"><Logo size={22} wordmark /></div>

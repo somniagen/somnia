@@ -59,7 +59,7 @@ class Hub:
             q.put_nowait(msg)
 
     def snapshot(self) -> dict:
-        from . import jobs
+        from . import jobs, updater
 
         return {
             "type": "snapshot",
@@ -68,6 +68,7 @@ class Hub:
             "current": self.current,
             "recent": store.recent_gallery(20),
             "downloads": _downloads(),
+            "update": updater.status(),
         }
 
 

@@ -54,6 +54,13 @@ LAN: the server always binds `0.0.0.0`. A middleware returns 403 for non-loopbac
 
 HTTPS: when `httpsCert` and `httpsKey` both name existing files, `python -m somnia` serves TLS with them (restart needed) and `/api/net` urls use `https://`.
 
+## Updates (owner: server)
+| GET | `/api/update` | | `UpdateStatus` |
+| POST | `/api/update/check` | | `UpdateStatus` after `git fetch` |
+| POST | `/api/update/apply` | | `UpdateStatus` (`state: updating`); 409 with the reason (`busy`, `local_changes`, `ahead`, `no_upstream`, `not_git`, `no_git`) |
+
+Updates come from the checkout's upstream branch (`somnia/updater.py`): `git pull --ff-only`, then `npm ci` + `npm run build` in `web/` when it changed; a changed `pyproject.toml` / `uv.lock` writes `DATA_DIR/update-sync` and the next start runs `uv sync` before importing anything heavy. A failed pull or build resets to the previous commit. The server then exits with code 75 (`run.bat` / `run.sh` start it again, they set `SOMNIA_RUNNER`) or, without a run script, spawns a fresh `python -m somnia` and exits; a new server waits up to 20s for the port. Applying needs an empty queue. `Settings.updates`: `notify` (default) checks 20s after start and every 6h, `auto` also installs when the queue drains, `off` never checks. Every change broadcasts `update`; the snapshot carries `update`, and a client whose snapshot version changes after a reconnect reloads.
+
 ## Auth (owner: server)
 | GET | `/api/auth` | | `AuthStatus` `{required, ok}` |
 | POST | `/api/auth/login` | `{password}` | `AuthStatus`, sets the `somnia_auth` cookie; 401 after ~1s on a wrong password |

@@ -21,4 +21,10 @@ url=http://127.0.0.1:7865
   fi
 ) >/dev/null 2>&1 &
 
-exec uv run --no-sync python -m somnia "$@"
+# the server exits with 75 after installing an update and is started again
+export SOMNIA_RUNNER=1
+while :; do
+  code=0
+  uv run --no-sync python -m somnia "$@" || code=$?
+  [ "$code" -eq 75 ] || exit "$code"
+done

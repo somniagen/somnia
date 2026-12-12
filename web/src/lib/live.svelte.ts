@@ -1,4 +1,4 @@
-import type { Download, GalleryItem, Job, Progress, Settings, SysStats, WsMessage } from './types'
+import type { Download, GalleryItem, Job, Progress, Settings, SysStats, UpdateStatus, WsMessage } from './types'
 import { api } from './api'
 import { auth } from './auth.svelte'
 
@@ -16,6 +16,7 @@ class Live {
   recent = $state<GalleryItem[]>([])
   downloads = $state<Record<string, Download>>({})
   settings = $state<Settings | null>(null)
+  update = $state<UpdateStatus | null>(null)
   lastError = $state<{ jobId: string; message: string } | null>(null)
 
   running = $derived(this.queue.find((j) => j.status === 'running') ?? null)
@@ -81,6 +82,9 @@ class Live {
         this.preview = msg.current?.preview ?? null
         this.recent = sortRecent(msg.recent)
         this.downloads = Object.fromEntries(msg.downloads.map((d) => [d.id, d]))
+        // the server came back on another version (an update restarted it), load the matching frontend
+        if (this.update?.version && msg.update?.version && msg.update.version !== this.update.version) location.reload()
+        this.update = msg.update ?? null
         // later changes arrive as settings messages, the snapshot does not carry them
         api
           .settings()
@@ -119,6 +123,11 @@ class Live {
       case 'settings':
         this.settings = msg.settings
         break
+      case 'update': {
+        const { type: _, ...u } = msg
+        this.update = u
+        break
+      }
       case 'gallery_item':
         this.mergeRecent([msg.item])
         break
